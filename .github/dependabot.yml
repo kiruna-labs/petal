@@ -2,10 +2,11 @@
 #
 # Without this file Dependabot only ALERTS; it never opens update PRs, which is
 # how the public repo reached 46 open advisories with zero pull requests. One
-# entry per manifest, weekly (Monday 06:00 America/Denver), and every version
-# update in an entry arrives as ONE grouped PR, majors included, so a week is
-# one reviewable PR per entry rather than one per package. Read the batch's
-# list for majors: they are the ones that need a human to read the changelog.
+# entry per manifest, weekly (Monday 06:00 America/Denver), and every minor and
+# patch update in an entry arrives as ONE grouped PR, so a week is one
+# reviewable PR per entry rather than one per package. Majors are not in the
+# batch: each opens as its own PR, so one bad major can't hold up the week's
+# batch, and each gets the changelog read it needs.
 #
 # Security updates (the alert-driven PRs) are a repo setting, not this file:
 #   Settings > Code security > Dependabot security updates -- enabled alongside
@@ -30,6 +31,7 @@ updates:
     groups:
       desktop-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       desktop-security:
         applies-to: security-updates
@@ -47,6 +49,7 @@ updates:
     groups:
       backend-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       backend-security:
         applies-to: security-updates
@@ -64,6 +67,7 @@ updates:
     groups:
       web-harness-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       web-harness-security:
         applies-to: security-updates
@@ -81,6 +85,7 @@ updates:
     groups:
       site-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       site-security:
         applies-to: security-updates
@@ -99,6 +104,7 @@ updates:
     groups:
       plugins-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       plugins-security:
         applies-to: security-updates
@@ -137,6 +143,7 @@ updates:
     groups:
       cargo-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       cargo-security:
         applies-to: security-updates
@@ -161,6 +168,7 @@ updates:
     groups:
       actions-weekly:
         applies-to: version-updates
+        update-types: ["minor", "patch"]
         patterns: ["*"]
       actions-security:
         applies-to: security-updates
