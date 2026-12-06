@@ -30,6 +30,7 @@
 #include "api/video/video_codec_constants.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_encoder.h"
+#include "common_video/h264/h264_bitstream_parser.h"
 #include "h264_sps.h"
 
 namespace webrtc {
@@ -208,8 +209,10 @@ class MfH264EncoderImpl : public VideoEncoder {
   uint64_t window_bytes_sum_ = 0;
   uint32_t window_frame_count_ = 0;
 
-  // Reused encoded-image scaffolding (only touched on the encoder thread).
+  // Reused encoded-image scaffolding and H.264 bitstream parser for slice QP
+  // reporting to WebRTC's QualityScaler (only touched on the encoder thread).
   EncodedImage encoded_image_;
+  webrtc::H264BitstreamParser h264_bitstream_parser_;
 };
 
 }  // namespace webrtc

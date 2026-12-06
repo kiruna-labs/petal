@@ -33,3 +33,18 @@ test('#275: the camera reconnect republish releases the floor it publishes with'
   assert.ok(releaseAt > publishAt, 'the release must be armed after a successful republish');
   assert.match(body, /self\.background_cancel\.clone\(\)/);
 });
+
+test('#323: camera reconnect republish reconciles share-live coexistence bounds', () => {
+  const body = methodBody('pub(crate) async fn republish_camera_after_reconnect(');
+  const applyAt = body.indexOf('camera_share_coexistence');
+  const publishAt = body.indexOf('.publish_track(');
+  const reconcileAt = body.indexOf('reconcile_camera_after_publish(');
+  assert.ok(
+    applyAt !== -1 && applyAt < publishAt,
+    'share-live bounds must be applied to publish options before publish_track'
+  );
+  assert.ok(
+    reconcileAt > publishAt,
+    'share-live coexistence bounds must be reconciled after publish_track in case shares toggled mid-await'
+  );
+});

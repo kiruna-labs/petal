@@ -301,3 +301,50 @@ test('the encoder reports the SPS it actually emits, read from the bitstream', (
     'the MFT derives the level from geometry; pinning one could only make it wrong'
   );
 });
+
+test('GetEncoderInfo enables QP quality scaling for realtime camera only and reports slice QP', () => {
+  // Header includes and owns H264BitstreamParser.
+  assert.match(
+    encoderHeader,
+    /#include "common_video\/h264\/h264_bitstream_parser\.h"/
+  );
+  assert.match(
+    encoderHeader,
+    /webrtc::H264BitstreamParser h264_bitstream_parser_;/
+  );
+
+  // Anonymous namespace defines upstream WebRTC's H.264 QP thresholds.
+  assert.match(encoderCpp, /constexpr int kLowH264QpThreshold = 24;/);
+  assert.match(encoderCpp, /constexpr int kHighH264QpThreshold = 37;/);
+
+  // ProcessOutput parses slice QP into encoded_image_.qp_ before OnEncodedImage.
+  const processOutputStart = encoderCpp.indexOf('void MfH264EncoderImpl::ProcessOutput() {');
+  assert.notEqual(processOutputStart, -1, 'ProcessOutput must exist');
+  const processOutputEnd = encoderCpp.indexOf('void MfH264EncoderImpl::SetRates(', processOutputStart);
+  assert.notEqual(processOutputEnd, -1, 'SetRates must follow ProcessOutput');
+  const processOutputBody = encoderCpp.slice(processOutputStart, processOutputEnd);
+  const parseAt = processOutputBody.indexOf('h264_bitstream_parser_.ParseBitstream(encoded_image_);');
+  const qpAt = processOutputBody.indexOf(
+    'encoded_image_.qp_ = h264_bitstream_parser_.GetLastSliceQp().value_or(-1);'
+  );
+  const callbackAt = processOutputBody.indexOf('encoded_image_callback_->OnEncodedImage(');
+  assert.ok(parseAt !== -1, 'ProcessOutput must parse the encoded bitstream for slice QP');
+  assert.ok(qpAt > parseAt, 'ProcessOutput must populate encoded_image_.qp_ after ParseBitstream');
+  assert.ok(callbackAt > qpAt, 'ProcessOutput must populate encoded_image_.qp_ before OnEncodedImage');
+
+  // GetEncoderInfo keeps ScalingSettings::kOff for screensharing and enables
+  // QP scaling thresholds for realtime camera.
+  const getInfoStart = encoderCpp.indexOf('VideoEncoder::EncoderInfo MfH264EncoderImpl::GetEncoderInfo() const {');
+  assert.notEqual(getInfoStart, -1, 'GetEncoderInfo must exist');
+  const getInfoBody = encoderCpp.slice(getInfoStart);
+  assert.match(
+    getInfoBody,
+    /if \(codec_mode_ == VideoCodecMode::kScreensharing\) \{[\s\S]*?info\.scaling_settings = VideoEncoder::ScalingSettings::kOff;/,
+    'screensharing must keep ScalingSettings::kOff to preserve native text sharpness'
+  );
+  assert.match(
+    getInfoBody,
+    /\} else \{[\s\S]*?info\.scaling_settings = VideoEncoder::ScalingSettings\(\s*kLowH264QpThreshold,\s*kHighH264QpThreshold\);/,
+    'realtime camera must expose H.264 QP scaling thresholds to QualityScaler'
+  );
+});
