@@ -319,6 +319,13 @@ const CAMERA_MAX_FRAMERATE_FPS: f64 = 30.0;
 const CAMERA_CAPTURE_FPS_CAP: f64 = 60.0;
 const CAMERA_MIN_BITRATE_BPS: u64 = 500_000;
 const CAMERA_MAX_CEILING_BPS: u64 = 16_000_000;
+/// Share-live camera ceiling (720p30-equivalent) and allocation floor (#313 / #323).
+/// While any local window/display/region share is active on the room, the camera
+/// ceiling caps to 2.5 Mbps (never raising a smaller camera's ceiling) and, on
+/// Windows, holds a conservative 500 kbps floor so the camera stays above 15 fps
+/// without starving the share.
+const CAMERA_SHARE_LIVE_MAX_BITRATE_BPS: u64 = CAMERA_MAX_BITRATE_BPS;
+const CAMERA_SHARE_LIVE_MIN_BITRATE_BPS: u64 = CAMERA_MIN_BITRATE_BPS;
 const FULL_SIMULCAST_HALF_MIN_BITRATE_BPS: u64 = 1_250_000;
 const FULL_SIMULCAST_HALF_BASE_PIXELS: u64 = 960 * 540;
 const FULL_SIMULCAST_HALF_MAX_BITRATE_BPS: u64 = 6_000_000;
@@ -1225,6 +1232,519 @@ fn keep_lower_rungs_below_top(lower_bitrates_bps: &mut [u64], raw_top_bitrate_bp
     }
 }
 
+/// Desired RTP bitrate ceiling and optional allocation floor for the active
+/// local camera track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CameraBitrateBounds {
+    max_bitrate: u64,
+    min_bitrate: Option<u64>,
+}
+
+/// Pure share-live camera bitrate policy (#313 / #323).
+///
+/// When no local window/display/region share is live (`active_window_shares == 0`),
+/// the camera keeps its full `base_max_bitrate` with no share-live floor.
+/// When one or more local shares are live, the ceiling caps to
+/// `CAMERA_SHARE_LIVE_MAX_BITRATE_BPS` (never raising a lower-res camera's ceiling)
+/// and, when `allow_floor` is true (Windows, honoring #224's product decision that
+/// macOS keeps `min_bitrate = None`), clamps `requested_floor_bps` through
+/// [`clamp_min_bitrate_floor`] against `MIN_BITRATE_CEILING_DIVISOR` so
+/// `min_bitrate <= max_bitrate / 2` and `PETAL_CAMERA_MIN_BITRATE` overrides
+/// (including `0` to disable) continue to work.
+fn camera_share_live_bounds(
+    base_max_bitrate: u64,
+    active_window_shares: usize,
+    allow_floor: bool,
+    requested_floor_bps: Option<u64>,
+) -> CameraBitrateBounds {
+    if active_window_shares == 0 {
+        return CameraBitrateBounds {
+            max_bitrate: base_max_bitrate,
+            min_bitrate: None,
+        };
+    }
+    let max_bitrate = base_max_bitrate.min(CAMERA_SHARE_LIVE_MAX_BITRATE_BPS);
+    let min_bitrate = if allow_floor {
+        requested_floor_bps
+            .filter(|&bps| bps > 0)
+            .and_then(|bps| {
+                clamp_min_bitrate_floor(
+                    "camera-share-live",
+                    bps,
+                    max_bitrate,
+                    MIN_BITRATE_CEILING_DIVISOR,
+                )
+            })
+    } else {
+        None
+    };
+    CameraBitrateBounds {
+        max_bitrate,
+        min_bitrate,
+    }
+}
+
+fn camera_share_live_requested_floor_bps_from_raw(raw: Option<&str>) -> Option<u64> {
+    match raw.map(str::trim) {
+        None | Some("") => Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+        Some(value) => match value.parse::<u64>() {
+            Ok(0) => {
+                log::info!(
+                    "publisher: camera-share-live min bitrate floor disabled by {PETAL_CAMERA_MIN_BITRATE_ENV}=0"
+                );
+                None
+            }
+            Ok(bps) => Some(bps),
+            Err(_) => {
+                log::warn!(
+                    "publisher: ignoring invalid {PETAL_CAMERA_MIN_BITRATE_ENV}={value:?} (expected a non-negative integer number of bits per second; 0 disables the floor); using the {CAMERA_SHARE_LIVE_MIN_BITRATE_BPS} bps default"
+                );
+                Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+            }
+        },
+    }
+}
+
+fn camera_share_live_requested_floor_bps() -> Option<u64> {
+    startup_allocation_floor(|| {
+        let raw = std::env::var(PETAL_CAMERA_MIN_BITRATE_ENV).ok();
+        camera_share_live_requested_floor_bps_from_raw(raw.as_deref())
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActiveCameraSpec {
+    id: u64,
+    base_max_bitrate: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CameraSharePolicyTransition {
+    None,
+    Engaged(CameraBitrateBounds),
+    Released(CameraBitrateBounds),
+}
+
+/// Pure state machine tracking local share count and active camera spec so
+/// transitions fire only on `0 -> 1` and `1 -> 0` (no churn on `1 -> 2` / `2 -> 1`).
+#[derive(Debug, Clone)]
+struct CameraSharePolicyState {
+    active_window_shares: usize,
+    active_camera: Option<ActiveCameraSpec>,
+    allow_floor: bool,
+    requested_floor_bps: Option<u64>,
+}
+
+impl CameraSharePolicyState {
+    fn new(allow_floor: bool, requested_floor_bps: Option<u64>) -> Self {
+        Self {
+            active_window_shares: 0,
+            active_camera: None,
+            allow_floor,
+            requested_floor_bps,
+        }
+    }
+
+    fn active_window_shares(&self) -> usize {
+        self.active_window_shares
+    }
+
+    fn has_active_window_shares(&self) -> bool {
+        self.active_window_shares > 0
+    }
+
+    fn desired_bounds_for(&self, base_max_bitrate: u64) -> CameraBitrateBounds {
+        camera_share_live_bounds(
+            base_max_bitrate,
+            self.active_window_shares,
+            self.allow_floor,
+            self.requested_floor_bps,
+        )
+    }
+
+    fn on_window_share_started(&mut self) -> CameraSharePolicyTransition {
+        let prev = self.active_window_shares;
+        self.active_window_shares = self.active_window_shares.saturating_add(1);
+        if prev == 0 {
+            if let Some(cam) = self.active_camera {
+                return CameraSharePolicyTransition::Engaged(
+                    self.desired_bounds_for(cam.base_max_bitrate),
+                );
+            }
+        }
+        CameraSharePolicyTransition::None
+    }
+
+    fn on_window_share_stopped(&mut self) -> CameraSharePolicyTransition {
+        if self.active_window_shares == 0 {
+            return CameraSharePolicyTransition::None;
+        }
+        self.active_window_shares -= 1;
+        if self.active_window_shares == 0 {
+            if let Some(cam) = self.active_camera {
+                return CameraSharePolicyTransition::Released(
+                    self.desired_bounds_for(cam.base_max_bitrate),
+                );
+            }
+        }
+        CameraSharePolicyTransition::None
+    }
+
+    fn on_camera_registered(
+        &mut self,
+        id: u64,
+        base_max_bitrate: u64,
+    ) -> CameraSharePolicyTransition {
+        self.active_camera = Some(ActiveCameraSpec {
+            id,
+            base_max_bitrate,
+        });
+        if self.active_window_shares > 0 {
+            CameraSharePolicyTransition::Engaged(self.desired_bounds_for(base_max_bitrate))
+        } else {
+            CameraSharePolicyTransition::None
+        }
+    }
+
+    fn on_camera_unregistered(&mut self, id: u64) -> bool {
+        if self.active_camera.is_some_and(|cam| cam.id == id) {
+            self.active_camera = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn can_release_startup_floor(&self, camera_id: u64) -> bool {
+        self.active_window_shares == 0
+            && self.active_camera.is_some_and(|cam| cam.id == camera_id)
+    }
+}
+
+struct ActiveCameraHandle {
+    spec: ActiveCameraSpec,
+    track: LocalVideoTrack,
+    startup_floor_cancel: Option<CancellationToken>,
+}
+
+struct CameraShareState {
+    policy: CameraSharePolicyState,
+    active_camera: Option<ActiveCameraHandle>,
+    next_camera_id: u64,
+}
+
+/// Coordinates share-live camera bitrate ceiling and allocation floor across
+/// every local share and camera published on a [`RoomConnection`].
+///
+/// Lock ordering: always `apply_lock` before `state` when both are needed, and
+/// `state` is never held across libwebrtc FFI (`set_publishing_bitrate_bounds`
+/// / `clear_publishing_min_bitrate`). Re-reading `state` after acquiring
+/// `apply_lock` guarantees a delayed engage can never overwrite a later release.
+struct CameraShareCoexistence {
+    state: Mutex<CameraShareState>,
+    apply_lock: Mutex<()>,
+}
+
+impl CameraShareCoexistence {
+    fn new() -> Self {
+        let allow_floor = cfg!(target_os = "windows");
+        let requested_floor_bps = if allow_floor {
+            camera_share_live_requested_floor_bps()
+        } else {
+            None
+        };
+        Self {
+            state: Mutex::new(CameraShareState {
+                policy: CameraSharePolicyState::new(allow_floor, requested_floor_bps),
+                active_camera: None,
+                next_camera_id: 0,
+            }),
+            apply_lock: Mutex::new(()),
+        }
+    }
+
+    /// When a local window share is already live, apply share-live ceiling and
+    /// floor directly to `publish_opts` before `publish_track` so the camera
+    /// opens with the right bounds from frame 1.
+    fn apply_to_publish_options(
+        &self,
+        publish_opts: &mut TrackPublishOptions,
+        base_max_bitrate: u64,
+    ) -> Option<(usize, CameraBitrateBounds)> {
+        let state = self.state.lock_unpoisoned();
+        if !state.policy.has_active_window_shares() {
+            return None;
+        }
+        let bounds = state.policy.desired_bounds_for(base_max_bitrate);
+        if let Some(encoding) = publish_opts.video_encoding.as_mut() {
+            encoding.max_bitrate = bounds.max_bitrate;
+        }
+        publish_opts.min_bitrate = bounds.min_bitrate;
+        Some((state.policy.active_window_shares(), bounds))
+    }
+
+    fn on_window_share_started(&self) {
+        let should_apply = {
+            let mut state = self.state.lock_unpoisoned();
+            let transition = state.policy.on_window_share_started();
+            if matches!(transition, CameraSharePolicyTransition::Engaged(_)) {
+                if let Some(cam) = state.active_camera.as_mut() {
+                    if let Some(token) = cam.startup_floor_cancel.take() {
+                        token.cancel();
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if should_apply {
+            self.apply_current_camera_bounds("window-share-started");
+        }
+    }
+
+    fn on_window_share_stopped(&self) {
+        let should_apply = {
+            let mut state = self.state.lock_unpoisoned();
+            matches!(
+                state.policy.on_window_share_stopped(),
+                CameraSharePolicyTransition::Released(_)
+            )
+        };
+        if should_apply {
+            self.apply_current_camera_bounds("window-share-stopped");
+        }
+    }
+
+    fn register_camera(
+        &self,
+        track: LocalVideoTrack,
+        base_max_bitrate: u64,
+        published_with_share_live: bool,
+        startup_floor_parent_cancel: Option<CancellationToken>,
+    ) -> (u64, Option<CancellationToken>) {
+        let (camera_id, startup_floor_cancel, needs_reconcile) = {
+            let mut state = self.state.lock_unpoisoned();
+            if let Some(prev) = state.active_camera.as_mut() {
+                if let Some(token) = prev.startup_floor_cancel.take() {
+                    token.cancel();
+                }
+            }
+            state.next_camera_id = state.next_camera_id.saturating_add(1);
+            let id = state.next_camera_id;
+            let transition = state.policy.on_camera_registered(id, base_max_bitrate);
+            let share_live_now = matches!(transition, CameraSharePolicyTransition::Engaged(_));
+            let startup_floor_cancel = if !share_live_now && !published_with_share_live {
+                startup_floor_parent_cancel.map(|parent| parent.child_token())
+            } else {
+                None
+            };
+            state.active_camera = Some(ActiveCameraHandle {
+                spec: ActiveCameraSpec {
+                    id,
+                    base_max_bitrate,
+                },
+                track,
+                startup_floor_cancel: startup_floor_cancel.clone(),
+            });
+            (
+                id,
+                startup_floor_cancel,
+                share_live_now != published_with_share_live,
+            )
+        };
+        if needs_reconcile {
+            self.apply_current_camera_bounds("camera-publish-reconcile");
+        }
+        (camera_id, startup_floor_cancel)
+    }
+
+    fn reconcile_camera_after_publish(
+        &self,
+        camera_id: u64,
+        track: LocalVideoTrack,
+        base_max_bitrate: u64,
+        published_with_share_live: bool,
+        startup_floor_parent_cancel: Option<CancellationToken>,
+    ) -> Option<CancellationToken> {
+        let (startup_floor_cancel, needs_reconcile) = {
+            let mut state = self.state.lock_unpoisoned();
+            if state
+                .active_camera
+                .as_ref()
+                .is_some_and(|cam| cam.spec.id != camera_id)
+            {
+                return None;
+            }
+            if let Some(existing) = state.active_camera.as_mut() {
+                if let Some(token) = existing.startup_floor_cancel.take() {
+                    token.cancel();
+                }
+            }
+            let transition = state.policy.on_camera_registered(camera_id, base_max_bitrate);
+            let share_live_now = matches!(transition, CameraSharePolicyTransition::Engaged(_));
+            let startup_floor_cancel = if !share_live_now && !published_with_share_live {
+                startup_floor_parent_cancel.map(|parent| parent.child_token())
+            } else {
+                None
+            };
+            state.active_camera = Some(ActiveCameraHandle {
+                spec: ActiveCameraSpec {
+                    id: camera_id,
+                    base_max_bitrate,
+                },
+                track,
+                startup_floor_cancel: startup_floor_cancel.clone(),
+            });
+            (
+                startup_floor_cancel,
+                share_live_now != published_with_share_live,
+            )
+        };
+        if needs_reconcile {
+            self.apply_current_camera_bounds("camera-republish-reconcile");
+        }
+        startup_floor_cancel
+    }
+
+    fn unregister_camera(&self, camera_id: u64) {
+        let mut state = self.state.lock_unpoisoned();
+        if state.policy.on_camera_unregistered(camera_id) {
+            if let Some(mut cam) = state.active_camera.take() {
+                if let Some(token) = cam.startup_floor_cancel.take() {
+                    token.cancel();
+                }
+            }
+        }
+    }
+
+    fn can_release_startup_floor(&self, camera_id: u64) -> bool {
+        self.state
+            .lock_unpoisoned()
+            .policy
+            .can_release_startup_floor(camera_id)
+    }
+
+    /// Re-apply the current share-live bounds when LiveKit SDK auto-republishes
+    /// the active camera track (`RoomEvent::LocalTrackRepublished`) so
+    /// `handle_restarted` cannot revert to stale initial `publish_options()`.
+    fn on_local_video_track_republished(&self, republished_track: &LocalVideoTrack) {
+        let _apply = self.apply_lock.lock_unpoisoned();
+        let target = {
+            let mut state = self.state.lock_unpoisoned();
+            let active_shares = state.policy.active_window_shares();
+            let spec = {
+                let Some(cam) = state.active_camera.as_mut() else {
+                    return;
+                };
+                if cam.track.name() != republished_track.name() {
+                    return;
+                }
+                if active_shares > 0 {
+                    if let Some(token) = cam.startup_floor_cancel.take() {
+                        token.cancel();
+                    }
+                }
+                cam.spec
+            };
+            let bounds = state.policy.desired_bounds_for(spec.base_max_bitrate);
+            (active_shares, spec, bounds)
+        };
+        let (active_shares, spec, bounds) = target;
+        match republished_track.set_publishing_bitrate_bounds(bounds.max_bitrate, bounds.min_bitrate)
+        {
+            Ok(changed) => {
+                if active_shares > 0 {
+                    log_camera_share_live_engaged(
+                        &republished_track.name(),
+                        active_shares,
+                        spec.base_max_bitrate,
+                        bounds,
+                        changed,
+                    );
+                } else if changed {
+                    log_camera_share_live_released(&republished_track.name(), bounds, changed);
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "publisher: failed to re-apply share-live camera bounds after SDK republish on track '{}': {error}",
+                    republished_track.name()
+                );
+            }
+        }
+    }
+
+    fn apply_current_camera_bounds(&self, reason: &str) {
+        let _apply = self.apply_lock.lock_unpoisoned();
+        let target = {
+            let state = self.state.lock_unpoisoned();
+            let active_shares = state.policy.active_window_shares();
+            state.active_camera.as_ref().map(|cam| {
+                let bounds = state.policy.desired_bounds_for(cam.spec.base_max_bitrate);
+                (cam.track.clone(), cam.spec, active_shares, bounds)
+            })
+        };
+        let Some((track, spec, active_shares, bounds)) = target else {
+            return;
+        };
+        match track.set_publishing_bitrate_bounds(bounds.max_bitrate, bounds.min_bitrate) {
+            Ok(changed) => {
+                if active_shares > 0 {
+                    log_camera_share_live_engaged(
+                        &track.name(),
+                        active_shares,
+                        spec.base_max_bitrate,
+                        bounds,
+                        changed,
+                    );
+                } else {
+                    log_camera_share_live_released(&track.name(), bounds, changed);
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "publisher: failed to apply share-live camera bounds ({reason}) on track '{}': {error}",
+                    track.name()
+                );
+            }
+        }
+    }
+}
+
+fn log_camera_share_live_engaged(
+    track_name: &str,
+    active_shares: usize,
+    base_max_bitrate: u64,
+    bounds: CameraBitrateBounds,
+    changed: bool,
+) {
+    log::info!(
+        "publisher: share-live camera cap/floor engaged: track='{track_name}' active_shares={active_shares} base_max_bitrate={base_max_bitrate}bps capped_max_bitrate={}bps min_bitrate_floor={} changed={changed}",
+        bounds.max_bitrate,
+        bounds
+            .min_bitrate
+            .map(|bps| format!("{bps}bps"))
+            .unwrap_or_else(|| "none".to_string()),
+    );
+}
+
+fn log_camera_share_live_released(track_name: &str, bounds: CameraBitrateBounds, changed: bool) {
+    log::info!(
+        "publisher: share-live camera cap/floor released: track='{track_name}' active_shares=0 restored_max_bitrate={}bps min_bitrate_floor=none changed={changed}",
+        bounds.max_bitrate,
+    );
+}
+
+enum TrackCoexistenceRole {
+    /// Holds one active window-share slot in `CameraShareCoexistence`.
+    /// Released idempotently in `unpublish` and `Drop`.
+    WindowShare { released: AtomicBool },
+    /// Owns camera registration `id` in `CameraShareCoexistence`.
+    /// Unregistered idempotently in `unpublish` and `Drop`.
+    Camera { id: u64, released: AtomicBool },
+}
+
 /// A connected room, capable of publishing zero or more independent video
 /// tracks (one per shared window -- see [`RoomConnection::publish_window`]).
 ///
@@ -1246,6 +1766,9 @@ pub struct RoomConnection<R = Arc<Room>> {
     /// per-track metadata, so this small participant-level object is the
     /// reliable late-joiner path for remote headers.
     share_metadata: Mutex<ShareMetadata>,
+    /// Coordinates camera bitrate ceiling + allocation floor while any local
+    /// window/display/region share is active on this room (#313 / #323).
+    camera_share_coexistence: Arc<CameraShareCoexistence>,
 }
 
 /// The `Room::connect` receiver is registered before the SDK can dispatch any
@@ -1262,12 +1785,14 @@ fn start_connect_event_fanout(
     compositor_tx: tokio::sync::mpsc::UnboundedSender<livekit::RoomEvent>,
     resilience_tx: tokio::sync::mpsc::UnboundedSender<livekit::RoomEvent>,
     coordinator: Option<Arc<NativeSubscriptionCoordinator>>,
+    camera_share_coexistence: Option<Arc<CameraShareCoexistence>>,
 ) {
     tauri::async_runtime::spawn(fanout_connect_events(
         source,
         compositor_tx,
         resilience_tx,
         coordinator,
+        camera_share_coexistence,
     ));
 }
 
@@ -1276,6 +1801,7 @@ async fn fanout_connect_events(
     compositor_tx: tokio::sync::mpsc::UnboundedSender<livekit::RoomEvent>,
     resilience_tx: tokio::sync::mpsc::UnboundedSender<livekit::RoomEvent>,
     coordinator: Option<Arc<NativeSubscriptionCoordinator>>,
+    camera_share_coexistence: Option<Arc<CameraShareCoexistence>>,
 ) {
     let mut compositor_tx = Some(compositor_tx);
     let mut resilience_tx = Some(resilience_tx);
@@ -1295,6 +1821,15 @@ async fn fanout_connect_events(
                 };
                 if let Some(coordinator) = &coordinator {
                     coordinator.observe(&event);
+                }
+                if let Some(coexistence) = &camera_share_coexistence {
+                    if let livekit::RoomEvent::LocalTrackRepublished {
+                        track: LocalTrack::Video(video_track),
+                        ..
+                    } = &event
+                    {
+                        coexistence.on_local_video_track_republished(video_track);
+                    }
                 }
                 if let Some(sender) = &compositor_tx {
                     if sender.send(event.clone()).is_err() {
@@ -1332,12 +1867,20 @@ impl<R> RoomConnection<R> {
     ) -> Self {
         let (compositor_tx, compositor_events) = tokio::sync::mpsc::unbounded_channel();
         let (resilience_tx, resilience_events) = tokio::sync::mpsc::unbounded_channel();
-        start_connect_event_fanout(events, compositor_tx, resilience_tx, coordinator);
+        let camera_share_coexistence = Arc::new(CameraShareCoexistence::new());
+        start_connect_event_fanout(
+            events,
+            compositor_tx,
+            resilience_tx,
+            coordinator,
+            Some(camera_share_coexistence.clone()),
+        );
         Self {
             room,
             compositor_events: Mutex::new(Some(compositor_events)),
             resilience_events: Mutex::new(Some(resilience_events)),
             share_metadata: Mutex::new(ShareMetadata::default()),
+            camera_share_coexistence,
         }
     }
 
@@ -1459,6 +2002,12 @@ pub struct PublishedTrack {
     min_publish_edge: u32,
     /// Cancels the detached encoder diagnostics when this track is terminal.
     background_cancel: CancellationToken,
+    /// Shared room-level coordinator for camera bitrate ceiling/floor while
+    /// local shares are live.
+    camera_share_coexistence: Arc<CameraShareCoexistence>,
+    /// Idempotently releases this track's share count or camera registration on
+    /// `unpublish` or `Drop`.
+    coexistence_role: TrackCoexistenceRole,
     /// Windows: set once a re-anchor failed to re-apply the cadence, so the
     /// failure is logged once per share rather than on every resize.
     #[cfg(target_os = "windows")]
@@ -2691,6 +3240,8 @@ impl RoomConnection<Arc<Room>> {
             .publish_track(LocalTrack::Video(track.clone()), publish_opts)
             .await?;
 
+        self.camera_share_coexistence.on_window_share_started();
+
         log::info!("publisher: full-share simulcast {simulcast_ladder_log}");
 
         // The publication SID is the SFU's own handle for the track (assigned
@@ -2776,7 +3327,7 @@ impl RoomConnection<Arc<Room>> {
             let track_for_floor = track.clone();
             let cancel = background_cancel.clone();
             tokio::spawn(async move {
-                release_startup_min_bitrate(track_for_floor, floor_bps, cancel).await;
+                release_startup_min_bitrate(track_for_floor, floor_bps, cancel, None).await;
             });
         }
 
@@ -2806,6 +3357,10 @@ impl RoomConnection<Arc<Room>> {
             last_source_degenerate_drop_log: Mutex::new(None),
             min_publish_edge: min_publishable_edge(simulcast_ladder),
             background_cancel,
+            camera_share_coexistence: self.camera_share_coexistence.clone(),
+            coexistence_role: TrackCoexistenceRole::WindowShare {
+                released: AtomicBool::new(false),
+            },
             #[cfg(target_os = "windows")]
             geometry_reapply_warned: AtomicBool::new(false),
         })
@@ -2832,11 +3387,25 @@ impl RoomConnection<Arc<Room>> {
             RtcVideoSource::Native(rtc_source.clone()),
         );
 
-        let publish_opts = camera_publish_options(width, height, frame_rate);
+        let mut publish_opts = camera_publish_options(width, height, frame_rate);
+        let base_max_bitrate = publish_opts
+            .video_encoding
+            .as_ref()
+            .map(|encoding| encoding.max_bitrate)
+            .unwrap_or(CAMERA_MAX_BITRATE_BPS);
+        let share_live_initial = self
+            .camera_share_coexistence
+            .apply_to_publish_options(&mut publish_opts, base_max_bitrate);
         let requested_encoder = publish_opts.video_encoder;
-        // Captured before `publish_track` consumes `publish_opts`; the startup
-        // allocation floor's release task below needs the applied value.
-        let startup_floor_bps = publish_opts.min_bitrate;
+        // Captured before `publish_track` consumes `publish_opts`; when no
+        // share is live, the startup allocation floor's release task below
+        // needs the applied value.
+        let applied_min_bitrate = publish_opts.min_bitrate;
+        let startup_floor_bps = if share_live_initial.is_some() {
+            None
+        } else {
+            applied_min_bitrate
+        };
         let degradation_preference = publish_opts.degradation_preference;
         let configured_bitrate = publish_opts
             .video_encoding
@@ -2857,21 +3426,43 @@ impl RoomConnection<Arc<Room>> {
             video_content_type_label(CAMERA_SOURCE_IS_SCREENCAST),
             configured_bitrate.unwrap_or_default() / 1000,
             configured_framerate.unwrap_or_default(),
-            startup_floor_bps.unwrap_or_default() / 1000
+            applied_min_bitrate.unwrap_or_default() / 1000
         );
+        if let Some((active_shares, bounds)) = share_live_initial {
+            log_camera_share_live_engaged(
+                &track_name,
+                active_shares,
+                base_max_bitrate,
+                bounds,
+                true,
+            );
+        }
 
         let background_cancel = CancellationToken::new();
+        let (camera_id, startup_floor_cancel) = self.camera_share_coexistence.register_camera(
+            track.clone(),
+            base_max_bitrate,
+            share_live_initial.is_some(),
+            startup_floor_bps.is_some().then(|| background_cancel.clone()),
+        );
         // On Windows the camera carries the same startup defect the window share
         // had, on the same MF H.264 encoder, so it takes the same fix and the
-        // same release (off Windows there is no floor and no task): `release_startup_min_bitrate` polls WebRTC's selected pair
+        // same release when no share is live (off Windows there is no floor and
+        // no task): `release_startup_min_bitrate` polls WebRTC's selected pair
         // for loss and queueing and clears the floor on either, or after the
         // bounded hold. Nothing keeps polling a dead sender, because the task
-        // observes this token.
-        if let Some(floor_bps) = startup_floor_bps {
+        // observes a per-camera child token cancelled on share start or track drop.
+        if let (Some(floor_bps), Some(cancel)) = (startup_floor_bps, startup_floor_cancel) {
             let track_for_floor = track.clone();
-            let cancel = background_cancel.clone();
+            let coexistence = self.camera_share_coexistence.clone();
             tokio::spawn(async move {
-                release_startup_min_bitrate(track_for_floor, floor_bps, cancel).await;
+                release_startup_min_bitrate(
+                    track_for_floor,
+                    floor_bps,
+                    cancel,
+                    Some((coexistence, camera_id)),
+                )
+                .await;
             });
         }
         {
@@ -2927,6 +3518,11 @@ impl RoomConnection<Arc<Room>> {
             min_publish_edge: // Camera: one encoding, no ladder -- only the adapter floor applies.
             min_publishable_edge(FullShareSimulcastLadder::HighOnly),
             background_cancel,
+            camera_share_coexistence: self.camera_share_coexistence.clone(),
+            coexistence_role: TrackCoexistenceRole::Camera {
+                id: camera_id,
+                released: AtomicBool::new(false),
+            },
             #[cfg(target_os = "windows")]
             geometry_reapply_warned: AtomicBool::new(false),
         })
@@ -9479,8 +10075,20 @@ impl PublishedTrack {
     /// SDK's own republish shape (same Track Arc, new server-assigned SID).
     pub(crate) async fn republish_camera_after_reconnect(&self) -> Result<(), RoomConnectionError> {
         let (width, height) = self.published_size();
-        let publish_opts = camera_publish_options(width, height, self.published_frame_rate);
-        let startup_floor_bps = publish_opts.min_bitrate;
+        let mut publish_opts = camera_publish_options(width, height, self.published_frame_rate);
+        let base_max_bitrate = publish_opts
+            .video_encoding
+            .as_ref()
+            .map(|encoding| encoding.max_bitrate)
+            .unwrap_or(CAMERA_MAX_BITRATE_BPS);
+        let share_live_initial = self
+            .camera_share_coexistence
+            .apply_to_publish_options(&mut publish_opts, base_max_bitrate);
+        let startup_floor_bps = if share_live_initial.is_some() {
+            None
+        } else {
+            publish_opts.min_bitrate
+        };
         self.room
             .local_participant()
             .publish_track(LocalTrack::Video(self.track.clone()), publish_opts)
@@ -9489,15 +10097,49 @@ impl PublishedTrack {
             "publisher: camera track '{}' republished after reconnect publication repair",
             self.track.name()
         );
+        if let Some((active_shares, bounds)) = share_live_initial {
+            log_camera_share_live_engaged(
+                &self.track.name(),
+                active_shares,
+                base_max_bitrate,
+                bounds,
+                true,
+            );
+        }
+        let camera_id = match &self.coexistence_role {
+            TrackCoexistenceRole::Camera { id, .. } => Some(*id),
+            TrackCoexistenceRole::WindowShare { .. } => None,
+        };
+        let (startup_floor_cancel, coexistence_guard) = match camera_id {
+            Some(camera_id) => {
+                let cancel = self
+                    .camera_share_coexistence
+                    .reconcile_camera_after_publish(
+                        camera_id,
+                        self.track.clone(),
+                        base_max_bitrate,
+                        share_live_initial.is_some(),
+                        startup_floor_bps.is_some().then(|| self.background_cancel.clone()),
+                    );
+                (
+                    cancel,
+                    Some((self.camera_share_coexistence.clone(), camera_id)),
+                )
+            }
+            None => (
+                startup_floor_bps.is_some().then(|| self.background_cancel.clone()),
+                None,
+            ),
+        };
         // The republish builds a new sender with a new floor; without its own
         // release it stays pinned for the rest of the call (#275). Clearing an
         // already-clear floor is a no-op, so overlapping the original task is
         // harmless.
-        if let Some(floor_bps) = startup_floor_bps {
+        if let (Some(floor_bps), Some(cancel)) = (startup_floor_bps, startup_floor_cancel) {
             let track_for_floor = self.track.clone();
-            let cancel = self.background_cancel.clone();
             tokio::spawn(async move {
-                release_startup_min_bitrate(track_for_floor, floor_bps, cancel).await;
+                release_startup_min_bitrate(track_for_floor, floor_bps, cancel, coexistence_guard)
+                    .await;
             });
         }
         Ok(())
@@ -9570,11 +10212,27 @@ impl PublishedTrack {
     /// window settles (~2s; see `push_bgra`). Only the macOS session still
     /// republishes on a stable resize (its VideoToolbox encoder lifecycle
     /// tolerates re-creation; the MF/NVENC path on Windows must not).
+    fn release_coexistence(&self) {
+        match &self.coexistence_role {
+            TrackCoexistenceRole::WindowShare { released } => {
+                if !released.swap(true, Ordering::AcqRel) {
+                    self.camera_share_coexistence.on_window_share_stopped();
+                }
+            }
+            TrackCoexistenceRole::Camera { id, released } => {
+                if !released.swap(true, Ordering::AcqRel) {
+                    self.camera_share_coexistence.unregister_camera(*id);
+                }
+            }
+        }
+    }
+
     pub async fn unpublish(&self) -> Result<(), RoomConnectionError> {
         // Diagnostics are local to this publication. Stop them before the
         // network tail so a failed/delayed unpublish cannot leave a poller
         // querying a dead sender.
         self.background_cancel.cancel();
+        self.release_coexistence();
         // Debug/test-only fault injection for the real hover-tab toggle path.
         // This lets the cockpit hold or fail the network tail after the local
         // capture/border boundary without changing release behavior (#420).
@@ -10441,6 +11099,7 @@ impl Drop for PublishedTrack {
         // going through `unpublish` (a failed connect, a replaced share, a
         // panic in the caller). Cancelling twice is a no-op.
         self.background_cancel.cancel();
+        self.release_coexistence();
     }
 }
 
@@ -11742,6 +12401,7 @@ async fn release_startup_min_bitrate(
     track: LocalVideoTrack,
     floor_bps: u64,
     cancel: CancellationToken,
+    camera_coexistence: Option<(Arc<CameraShareCoexistence>, u64)>,
 ) {
     let started = std::time::Instant::now();
     // Evidence state. RTT baseline is the first observation, so the test is
@@ -11752,6 +12412,9 @@ async fn release_startup_min_bitrate(
     let mut loss_polls = 0u32;
     let mut last_nacks: Option<u64> = None;
     loop {
+        if cancel.is_cancelled() {
+            return;
+        }
         if started.elapsed() >= STARTUP_MIN_BITRATE_MAX_HOLD {
             log::warn!(
                 "publisher: window-share min bitrate floor={floor_bps}bps held for {}s with no loss or queueing evidence; releasing on the backstop",
@@ -11809,7 +12472,19 @@ async fn release_startup_min_bitrate(
             break;
         }
     }
-    match track.clear_publishing_min_bitrate() {
+    let clear_result = if let Some((coexistence, camera_id)) = camera_coexistence {
+        let _apply = coexistence.apply_lock.lock_unpoisoned();
+        if !coexistence.can_release_startup_floor(camera_id) {
+            log::info!(
+                "publisher: skipping camera startup allocation floor release (share-live coexistence active or camera superseded)"
+            );
+            return;
+        }
+        track.clear_publishing_min_bitrate()
+    } else {
+        track.clear_publishing_min_bitrate()
+    };
+    match clear_result {
         Ok(true) => {
             log::info!("publisher: window-share allocation floor cleared; congestion controller has full range")
         }
@@ -12521,6 +13196,7 @@ mod tests {
             compositor_tx,
             resilience_tx,
             None,
+            None,
         ));
 
         source_tx.send(livekit::RoomEvent::Reconnecting).unwrap();
@@ -12559,6 +13235,7 @@ mod tests {
             compositor_tx,
             resilience_tx,
             None,
+            None,
         ));
 
         drop(compositor_rx);
@@ -12582,6 +13259,7 @@ mod tests {
             source_rx,
             compositor_tx,
             resilience_tx,
+            None,
             None,
         ));
 
@@ -13496,5 +14174,293 @@ mod tests {
         let native_min: sys_rp::ffi::RtpEncodingParameters = set.into();
         assert!(native_min.has_min_bitrate_bps);
         assert_eq!(native_min.min_bitrate_bps, 12_000_000);
+    }
+
+    #[test]
+    fn camera_share_live_bounds_caps_higher_res_never_raises_lower_res_and_clamps_floor() {
+        let base_480p15 = camera_video_encoding(640, 480, 15.0).max_bitrate;
+        let base_720p30 = camera_video_encoding(1280, 720, 30.0).max_bitrate;
+        let base_1080p30 = camera_video_encoding(1920, 1080, 30.0).max_bitrate;
+        let base_4k30 = camera_video_encoding(3840, 2160, 30.0).max_bitrate;
+        assert_eq!(base_480p15, CAMERA_MIN_BITRATE_BPS);
+        assert_eq!(base_720p30, CAMERA_MAX_BITRATE_BPS);
+        assert!(base_1080p30 > CAMERA_SHARE_LIVE_MAX_BITRATE_BPS);
+        assert_eq!(base_4k30, CAMERA_MAX_CEILING_BPS);
+
+        // No active shares: full base ceiling, no share-live floor.
+        for base in [base_480p15, base_720p30, base_1080p30, base_4k30] {
+            assert_eq!(
+                camera_share_live_bounds(base, 0, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)),
+                CameraBitrateBounds {
+                    max_bitrate: base,
+                    min_bitrate: None,
+                }
+            );
+        }
+
+        // Active share with floor enabled (Windows): 720p/1080p/4K cap to 2.5 Mbps
+        // with a 500 kbps floor; 480p15 keeps its 500 kbps ceiling (never raised)
+        // and clamps its floor to max_bitrate / 2 (250 kbps).
+        assert_eq!(
+            camera_share_live_bounds(base_720p30, 1, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+            }
+        );
+        assert_eq!(
+            camera_share_live_bounds(
+                base_1080p30,
+                1,
+                true,
+                Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+            ),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+            }
+        );
+        assert_eq!(
+            camera_share_live_bounds(base_4k30, 2, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+            }
+        );
+        assert_eq!(
+            camera_share_live_bounds(base_480p15, 1, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)),
+            CameraBitrateBounds {
+                max_bitrate: base_480p15,
+                min_bitrate: Some(base_480p15 / MIN_BITRATE_CEILING_DIVISOR),
+            }
+        );
+
+        // An override above max_bitrate / 2 still clamps to max_bitrate / 2.
+        assert_eq!(
+            camera_share_live_bounds(base_1080p30, 1, true, Some(2_000_000)),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MAX_BITRATE_BPS / MIN_BITRATE_CEILING_DIVISOR),
+            }
+        );
+
+        // PETAL_CAMERA_MIN_BITRATE=0 disables the share-live floor outright.
+        assert_eq!(camera_share_live_requested_floor_bps_from_raw(Some("0")), None);
+        assert_eq!(
+            camera_share_live_requested_floor_bps_from_raw(None),
+            Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+        );
+        assert_eq!(
+            camera_share_live_requested_floor_bps_from_raw(Some("750000")),
+            Some(750_000)
+        );
+        assert_eq!(
+            camera_share_live_requested_floor_bps_from_raw(Some("not-a-number")),
+            Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+        );
+        assert_eq!(
+            camera_share_live_bounds(base_1080p30, 1, true, Some(0)),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: None,
+            }
+        );
+        assert_eq!(
+            camera_share_live_bounds(base_1080p30, 1, true, None),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: None,
+            }
+        );
+
+        // allow_floor=false (macOS #224 invariant): keeps min_bitrate = None while
+        // still capping >720p ceilings and never raising 480p.
+        assert_eq!(
+            camera_share_live_bounds(
+                base_1080p30,
+                1,
+                false,
+                Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+            ),
+            CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: None,
+            }
+        );
+        assert_eq!(
+            camera_share_live_bounds(
+                base_480p15,
+                1,
+                false,
+                Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS)
+            ),
+            CameraBitrateBounds {
+                max_bitrate: base_480p15,
+                min_bitrate: None,
+            }
+        );
+    }
+
+    #[test]
+    fn camera_share_policy_state_transitions_only_on_zero_one_boundaries() {
+        let base_1080p = camera_video_encoding(1920, 1080, 30.0).max_bitrate;
+        let mut policy =
+            CameraSharePolicyState::new(true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+
+        // Camera starts with no active shares: no immediate transition.
+        assert_eq!(
+            policy.on_camera_registered(1, base_1080p),
+            CameraSharePolicyTransition::None
+        );
+
+        // 0 -> 1 engages the cap and floor.
+        assert_eq!(
+            policy.on_window_share_started(),
+            CameraSharePolicyTransition::Engaged(CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+            })
+        );
+        // 1 -> 2 is a no-op (no churn).
+        assert_eq!(
+            policy.on_window_share_started(),
+            CameraSharePolicyTransition::None
+        );
+        assert_eq!(policy.active_window_shares(), 2);
+
+        // 2 -> 1 stays engaged with no transition.
+        assert_eq!(
+            policy.on_window_share_stopped(),
+            CameraSharePolicyTransition::None
+        );
+        assert_eq!(policy.active_window_shares(), 1);
+
+        // 1 -> 0 releases back to the base ceiling and clears the floor.
+        assert_eq!(
+            policy.on_window_share_stopped(),
+            CameraSharePolicyTransition::Released(CameraBitrateBounds {
+                max_bitrate: base_1080p,
+                min_bitrate: None,
+            })
+        );
+        assert_eq!(policy.active_window_shares(), 0);
+
+        // Extra stop at 0 is a no-op and never underflows.
+        assert_eq!(
+            policy.on_window_share_stopped(),
+            CameraSharePolicyTransition::None
+        );
+        assert_eq!(policy.active_window_shares(), 0);
+    }
+
+    #[test]
+    fn camera_share_policy_state_engages_when_camera_starts_during_live_share() {
+        let base_4k = camera_video_encoding(3840, 2160, 30.0).max_bitrate;
+        let mut policy =
+            CameraSharePolicyState::new(true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+
+        // Share starts before camera: no camera to update yet.
+        assert_eq!(
+            policy.on_window_share_started(),
+            CameraSharePolicyTransition::None
+        );
+        assert_eq!(policy.active_window_shares(), 1);
+
+        // Camera registers while share is live: immediately engaged.
+        assert_eq!(
+            policy.on_camera_registered(1, base_4k),
+            CameraSharePolicyTransition::Engaged(CameraBitrateBounds {
+                max_bitrate: CAMERA_SHARE_LIVE_MAX_BITRATE_BPS,
+                min_bitrate: Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS),
+            })
+        );
+
+        // Share later stops: releases back to base 4K ceiling + None floor.
+        assert_eq!(
+            policy.on_window_share_stopped(),
+            CameraSharePolicyTransition::Released(CameraBitrateBounds {
+                max_bitrate: base_4k,
+                min_bitrate: None,
+            })
+        );
+    }
+
+    #[test]
+    fn camera_share_policy_state_gates_startup_floor_release_and_stale_unregistration() {
+        let mut policy =
+            CameraSharePolicyState::new(true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+
+        policy.on_camera_registered(1, CAMERA_MAX_BITRATE_BPS);
+        assert!(policy.can_release_startup_floor(1));
+        assert!(!policy.can_release_startup_floor(2));
+
+        // Startup-floor release is suppressed while any share is active.
+        policy.on_window_share_started();
+        assert!(!policy.can_release_startup_floor(1));
+        policy.on_window_share_started();
+        policy.on_window_share_stopped();
+        assert!(!policy.can_release_startup_floor(1));
+
+        // Allowed again once all shares have stopped.
+        policy.on_window_share_stopped();
+        assert!(policy.can_release_startup_floor(1));
+
+        // Replacing camera 1 with camera 2 supersedes camera 1; unregistering
+        // stale camera 1 is ignored and does not disturb camera 2.
+        policy.on_camera_registered(2, CAMERA_MAX_BITRATE_BPS);
+        assert!(!policy.can_release_startup_floor(1));
+        assert!(policy.can_release_startup_floor(2));
+        assert!(!policy.on_camera_unregistered(1));
+        assert!(policy.can_release_startup_floor(2));
+
+        // Unregistering camera 2 clears it.
+        assert!(policy.on_camera_unregistered(2));
+        assert!(!policy.can_release_startup_floor(2));
+    }
+
+    #[test]
+    fn window_share_coexistence_release_guard_is_idempotent() {
+        let coexistence = CameraShareCoexistence::new();
+        coexistence.on_window_share_started();
+        coexistence.on_window_share_started();
+        assert_eq!(
+            coexistence
+                .state
+                .lock_unpoisoned()
+                .policy
+                .active_window_shares(),
+            2
+        );
+
+        // Simulate PublishedTrack::unpublish followed by Drop on the same share.
+        let share_one_released = AtomicBool::new(false);
+        let release_share_one = || {
+            if !share_one_released.swap(true, Ordering::AcqRel) {
+                coexistence.on_window_share_stopped();
+            }
+        };
+        release_share_one();
+        release_share_one();
+        assert_eq!(
+            coexistence
+                .state
+                .lock_unpoisoned()
+                .policy
+                .active_window_shares(),
+            1
+        );
+
+        let share_two_released = AtomicBool::new(false);
+        if !share_two_released.swap(true, Ordering::AcqRel) {
+            coexistence.on_window_share_stopped();
+        }
+        assert_eq!(
+            coexistence
+                .state
+                .lock_unpoisoned()
+                .policy
+                .active_window_shares(),
+            0
+        );
     }
 }

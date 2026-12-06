@@ -45,6 +45,14 @@ namespace {
 
 constexpr size_t kMaxPendingLowLatencyInputs = 2;
 
+// Upstream WebRTC's H.264 QualityScaler QP thresholds (from
+// modules/video_coding/codecs/h264/h264_encoder_impl.cc). Enabled for realtime
+// camera encoders only so WebRTC can step resolution down/up under bandwidth
+// contention (e.g. while a local window share is live); screensharing keeps
+// ScalingSettings::kOff to preserve native text sharpness.
+constexpr int kLowH264QpThreshold = 24;
+constexpr int kHighH264QpThreshold = 37;
+
 // Keyframe schedule.
 //
 // Why the schedule needs sizing at all: an intra frame is coded with no
@@ -1055,6 +1063,9 @@ void MfH264EncoderImpl::ProcessOutput() {
                                   ? VideoFrameType::kVideoFrameKey
                                   : VideoFrameType::kVideoFrameDelta;
 
+  h264_bitstream_parser_.ParseBitstream(encoded_image_);
+  encoded_image_.qp_ = h264_bitstream_parser_.GetLastSliceQp().value_or(-1);
+
   CodecSpecificInfo codec_info;
   codec_info.codecType = kVideoCodecH264;
   codec_info.codecSpecific.H264.packetization_mode =
@@ -1333,7 +1344,12 @@ VideoEncoder::EncoderInfo MfH264EncoderImpl::GetEncoderInfo() const {
   EncoderInfo info;
   info.supports_native_handle = false;
   info.implementation_name = "MF H264 Encoder (hardware)";
-  info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
+  if (codec_mode_ == VideoCodecMode::kScreensharing) {
+    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
+  } else {
+    info.scaling_settings = VideoEncoder::ScalingSettings(
+        kLowH264QpThreshold, kHighH264QpThreshold);
+  }
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;
   info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
