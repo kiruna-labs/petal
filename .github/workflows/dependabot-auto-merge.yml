@@ -1,0 +1,49 @@
+# Dependabot patch and minor updates approve and merge themselves once the required checks pass.
+#
+# A pre-approved standard change under the Secure Development Policy. This job approves as
+# GitHub Actions only when Dependabot opened the pull request, Dependabot made the latest push,
+# and every update in it is a patch or minor version. Major versions, GitHub Actions bumps and
+# Docker base images get no approval here and go to a person, and .github/ stays with the human
+# code owners. Branch protection still decides when it merges: every required check must pass,
+# and GitHub keeps the approval and merge record.
+#
+# Needs the organization setting "Allow GitHub Actions to create and approve pull requests"
+# and the repository setting "Allow auto-merge".
+name: dependabot-auto-merge
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: dependabot-auto-merge
+    if: >-
+      github.repository_owner == 'kiruna-labs' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: read the update
+        id: meta
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2.5.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: approve and turn on auto-merge
+        if: >-
+          steps.meta.outputs.package-ecosystem != 'github_actions' &&
+          steps.meta.outputs.package-ecosystem != 'docker' &&
+          (steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+           steps.meta.outputs.update-type == 'version-update:semver-minor')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: |
+          gh pr review --approve "$PR_URL" --body "Pre-approved standard change: Dependabot ${UPDATE_TYPE#version-update:} update (Secure Development Policy). Merges once the required checks pass."
+          gh pr merge --auto --squash "$PR_URL"
