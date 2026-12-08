@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.9.38",
+  "version": "0.9.39",
   "license": "Apache-2.0",
   "description": "Petal desktop app - low-latency, multi-window screensharing for macOS and Windows",
   "repository": "https://github.com/kiruna-labs/petal",
@@ -32,19 +32,19 @@
     "@tauri-apps/plugin-process": "^2",
     "@tauri-apps/plugin-updater": "^2",
     "@userdispatch/sdk": "^1.0.1",
-    "livekit-client": "^2.23.0"
+    "livekit-client": "^2.26.2"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.1.1",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2",
-    "playwright": "^1.65.0",
-    "svelte": "^5.57.3",
-    "svelte-check": "^4.7.8",
+    "playwright": "^1.65.2",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.4.1"
   },
   "allowScripts": {
     "esbuild@0.25.12": true,
