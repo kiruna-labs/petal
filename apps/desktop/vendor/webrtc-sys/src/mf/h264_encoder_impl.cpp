@@ -45,14 +45,6 @@ namespace {
 
 constexpr size_t kMaxPendingLowLatencyInputs = 2;
 
-// Upstream WebRTC's H.264 QualityScaler QP thresholds (from
-// modules/video_coding/codecs/h264/h264_encoder_impl.cc). Enabled for realtime
-// camera encoders only so WebRTC can step resolution down/up under bandwidth
-// contention (e.g. while a local window share is live); screensharing keeps
-// ScalingSettings::kOff to preserve native text sharpness.
-constexpr int kLowH264QpThreshold = 24;
-constexpr int kHighH264QpThreshold = 37;
-
 // Keyframe schedule.
 //
 // Why the schedule needs sizing at all: an intra frame is coded with no
@@ -255,13 +247,10 @@ int32_t MfH264EncoderImpl::InitEncode(const VideoCodec* codec_settings,
   height_ = codec_settings->height;
   max_framerate_ = codec_settings->maxFramerate > 0 ? codec_settings->maxFramerate : 30;
   target_bps_ = codec_settings->startBitrate * 1000;
-  const VideoCodecMode codec_mode = codec_settings->mode;
-  codec_mode_.store(codec_mode, std::memory_order_release);
-  quality_scaling_enabled_.store(codec_mode == VideoCodecMode::kRealtimeVideo,
-                                 std::memory_order_release);
+  codec_mode_ = codec_settings->mode;
   // A screen share is interactive, so its MFT is kept shallow: a stale frame is
   // less useful than the newest one. A camera keeps the unbounded default.
-  low_latency_ = codec_mode == VideoCodecMode::kScreensharing;
+  low_latency_ = codec_mode_ == VideoCodecMode::kScreensharing;
   set_rates_calls_ = 0;
 
   if (width_ <= 0 || height_ <= 0) {
@@ -1066,9 +1055,6 @@ void MfH264EncoderImpl::ProcessOutput() {
                                   ? VideoFrameType::kVideoFrameKey
                                   : VideoFrameType::kVideoFrameDelta;
 
-  h264_bitstream_parser_.ParseBitstream(encoded_image_);
-  encoded_image_.qp_ = h264_bitstream_parser_.GetLastSliceQp().value_or(-1);
-
   CodecSpecificInfo codec_info;
   codec_info.codecType = kVideoCodecH264;
   codec_info.codecSpecific.H264.packetization_mode =
@@ -1241,8 +1227,7 @@ void MfH264EncoderImpl::SetRates(const RateControlParameters& parameters) {
 // i.e. E_NOTIMPL), so they could never have taken effect.
 MfH264EncoderImpl::RateControlPolicy
 MfH264EncoderImpl::ResolveRateControlPolicy(const char** source) const {
-  const VideoCodecMode codec_mode = codec_mode_.load(std::memory_order_acquire);
-  if (codec_mode == VideoCodecMode::kScreensharing) {
+  if (codec_mode_ == VideoCodecMode::kScreensharing) {
     // CBR, unconditionally: the mode this replaced was whatever the driver's own
     // default happened to be, which is not something a cross-vendor validation
     // can reason about.
@@ -1288,8 +1273,7 @@ void MfH264EncoderImpl::ApplyRateControlPolicy(RateControlPolicy policy,
   // sink does not capture libwebrtc INFO output, so an INFO line here is
   // invisible in petal.log and silently makes every rate-control A/B
   // unreadable.
-  const VideoCodecMode codec_mode = codec_mode_.load(std::memory_order_acquire);
-  const char* codec_mode_name = codec_mode == VideoCodecMode::kScreensharing
+  const char* codec_mode_name = codec_mode_ == VideoCodecMode::kScreensharing
                                     ? "screensharing"
                                     : "realtime";
   if (!codec_api_) {
@@ -1349,15 +1333,7 @@ VideoEncoder::EncoderInfo MfH264EncoderImpl::GetEncoderInfo() const {
   EncoderInfo info;
   info.supports_native_handle = false;
   info.implementation_name = "MF H264 Encoder (hardware)";
-  // Screensharing keeps ScalingSettings::kOff for native text sharpness. QP
-  // scaling is advertised only after InitEncode() has confirmed a realtime
-  // camera encoder, so a query before InitEncode() also reports kOff.
-  if (quality_scaling_enabled_.load(std::memory_order_acquire)) {
-    info.scaling_settings = VideoEncoder::ScalingSettings(
-        kLowH264QpThreshold, kHighH264QpThreshold);
-  } else {
-    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
-  }
+  info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;
   info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
