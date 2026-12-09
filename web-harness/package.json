@@ -1,6 +1,6 @@
 {
   "name": "web-harness",
-  "version": "0.9.38",
+  "version": "0.9.39",
   "private": true,
   "license": "Apache-2.0",
   "description": "Petal browser client",
@@ -16,19 +16,19 @@
   "devDependencies": {
     "@noble/ed25519": "^3.2.0",
     "@noble/hashes": "^2.4.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@types/node": "^26.6.6",
-    "dotenv": "^18.0.9",
-    "livekit-server-sdk": "^2.19.2",
-    "svelte": "^5.57.3",
-    "svelte-check": "^4.7.8",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^26.6.11",
+    "dotenv": "^18.0.10",
+    "livekit-server-sdk": "^2.20.1",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.4.1"
   },
   "dependencies": {
-    "@sentry/browser": "^11.11.0",
+    "@sentry/browser": "^11.23.0",
     "@userdispatch/sdk": "1.0.1",
-    "livekit-client": "^2.23.0"
+    "livekit-client": "^2.26.2"
   }
 }
