@@ -45,13 +45,16 @@ const resolvePolicy = (() => {
 })();
 
 test('the codec mode is captured from InitEncode, not guessed', () => {
-  assert.match(encoderCpp, /codec_mode_ = codec_settings->mode;/);
-  assert.match(encoderHeader, /VideoCodecMode codec_mode_/);
+  assert.match(encoderCpp, /const VideoCodecMode codec_mode = codec_settings->mode;/);
+  assert.match(encoderCpp, /codec_mode_\.store\(codec_mode, std::memory_order_release\);/);
+  // GetEncoderInfo() is const and may run on another WebRTC queue than
+  // InitEncode(), so the mode is atomic.
+  assert.match(encoderHeader, /std::atomic<VideoCodecMode> codec_mode_\{/);
 });
 
 test('screensharing defaults to CBR, never to QUALITY', () => {
   const screenBranchAt = resolvePolicy.indexOf(
-    'codec_mode_ == VideoCodecMode::kScreensharing'
+    'codec_mode == VideoCodecMode::kScreensharing'
   );
   assert.notEqual(screenBranchAt, -1, 'the resolver must branch on the codec mode');
   // The screen arm runs until the camera selector is read; slice to that
@@ -113,7 +116,7 @@ test('the QUALITY policy is removed outright', () => {
 test('the camera selector cannot run for a screen encoder', () => {
   const cameraEnvAt = resolvePolicy.indexOf('PETAL_MF_CAMERA_RATE_CONTROL');
   const screenBranchAt = resolvePolicy.indexOf(
-    'codec_mode_ == VideoCodecMode::kScreensharing'
+    'codec_mode == VideoCodecMode::kScreensharing'
   );
   assert.notEqual(cameraEnvAt, -1, 'the camera arm must exist');
   assert.notEqual(screenBranchAt, -1);
@@ -235,7 +238,7 @@ test('a screen share gets the low-latency MFT settings unconditionally', () => {
   // frame is less useful than the newest one. There is no opt-out.
   assert.match(
     encoderCpp,
-    /low_latency_ = codec_mode_ == VideoCodecMode::kScreensharing;/
+    /low_latency_ = codec_mode == VideoCodecMode::kScreensharing;/
   );
   assert.doesNotMatch(
     encoderCpp,
@@ -337,14 +340,25 @@ test('GetEncoderInfo enables QP quality scaling for realtime camera only and rep
   const getInfoStart = encoderCpp.indexOf('VideoEncoder::EncoderInfo MfH264EncoderImpl::GetEncoderInfo() const {');
   assert.notEqual(getInfoStart, -1, 'GetEncoderInfo must exist');
   const getInfoBody = encoderCpp.slice(getInfoStart);
+  // QP scaling is gated on an atomic flag InitEncode() sets only for realtime
+  // video, so a screensharing encoder (and any encoder queried before
+  // InitEncode()) reports ScalingSettings::kOff.
+  assert.match(encoderHeader, /std::atomic<bool> quality_scaling_enabled_\{false\};/);
+  const initEncodeStart = encoderCpp.indexOf('int32_t MfH264EncoderImpl::InitEncode(');
+  assert.notEqual(initEncodeStart, -1, 'InitEncode must exist');
   assert.match(
-    getInfoBody,
-    /if \(codec_mode_ == VideoCodecMode::kScreensharing\) \{[\s\S]*?info\.scaling_settings = VideoEncoder::ScalingSettings::kOff;/,
-    'screensharing must keep ScalingSettings::kOff to preserve native text sharpness'
+    encoderCpp.slice(initEncodeStart, getInfoStart),
+    /quality_scaling_enabled_\.store\(codec_mode == VideoCodecMode::kRealtimeVideo,/,
+    'InitEncode must enable QP scaling for realtime video only'
   );
   assert.match(
     getInfoBody,
-    /\} else \{[\s\S]*?info\.scaling_settings = VideoEncoder::ScalingSettings\(\s*kLowH264QpThreshold,\s*kHighH264QpThreshold\);/,
-    'realtime camera must expose H.264 QP scaling thresholds to QualityScaler'
+    /if \(quality_scaling_enabled_\.load\(std::memory_order_acquire\)\) \{\s*info\.scaling_settings = VideoEncoder::ScalingSettings\(\s*kLowH264QpThreshold,\s*kHighH264QpThreshold\);\s*\} else \{\s*info\.scaling_settings = VideoEncoder::ScalingSettings::kOff;/,
+    'QP scaling thresholds only once InitEncode confirmed realtime video; kOff otherwise'
+  );
+  assert.doesNotMatch(
+    getInfoBody.slice(0, getInfoBody.indexOf('return info;')),
+    /codec_mode_ ==/,
+    'GetEncoderInfo must not read the codec mode non-atomically'
   );
 });

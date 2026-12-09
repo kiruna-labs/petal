@@ -169,8 +169,13 @@ class MfH264EncoderImpl : public VideoEncoder {
   uint32_t target_bps_ = 0;
   // VideoCodecMode this encoder was configured for. Screen content and camera
   // content want opposite rate control, so the codec mode is a real input to
-  // the policy rather than a caller-side detail.
-  VideoCodecMode codec_mode_ = VideoCodecMode::kRealtimeVideo;
+  // the policy rather than a caller-side detail. Atomic because WebRTC may call
+  // the const GetEncoderInfo() from a different queue than InitEncode().
+  std::atomic<VideoCodecMode> codec_mode_{VideoCodecMode::kRealtimeVideo};
+  // Set by InitEncode() once the codec mode is known to be realtime video.
+  // GetEncoderInfo() reports ScalingSettings::kOff until then, so a screen
+  // share encoder queried before InitEncode() never advertises QP scaling.
+  std::atomic<bool> quality_scaling_enabled_{false};
   // Screen-share MFTs are kept deliberately shallow: stale frames are less
   // useful than the newest frame for an interactive share.
   bool low_latency_ = false;

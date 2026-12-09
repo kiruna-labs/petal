@@ -1421,10 +1421,79 @@ impl CameraSharePolicyState {
     }
 }
 
+/// What to do with the active camera when LiveKit auto-republishes it
+/// (`RoomEvent::LocalTrackRepublished`). The SDK republishes with the track's
+/// original `publish_options()`, so the new sender starts with whatever bounds
+/// the camera was first published under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CameraRepublishAction {
+    /// Push these bounds onto the new sender with `set_parameters`.
+    Apply(CameraBitrateBounds),
+    /// No share is live and the camera was published without share-live
+    /// bounds, so the new sender already carries the right ceiling plus the
+    /// Windows startup allocation floor (#225 / #275). Leave the floor in place
+    /// and start a fresh `release_startup_min_bitrate` for it.
+    RestartStartupFloorRelease(u64),
+    /// Nothing to change: the republished options already match.
+    Leave,
+}
+
+/// Pure decision for [`CameraShareCoexistence::on_local_video_track_republished`].
+///
+/// Only bounds the SDK cannot restore on its own are re-applied: share-live
+/// bounds while a share is live, or base bounds when the stale options were
+/// captured under share-live bounds that no longer hold. A camera published
+/// with no share live keeps the startup floor its options carry, so a
+/// republish cannot strip it ahead of its release task.
+fn camera_republish_action(
+    active_window_shares: usize,
+    published_with_share_live: bool,
+    startup_floor_bps: Option<u64>,
+    desired: CameraBitrateBounds,
+) -> CameraRepublishAction {
+    if active_window_shares > 0 || published_with_share_live {
+        return CameraRepublishAction::Apply(desired);
+    }
+    match startup_floor_bps {
+        Some(floor_bps) => CameraRepublishAction::RestartStartupFloorRelease(floor_bps),
+        None => CameraRepublishAction::Leave,
+    }
+}
+
+/// Runs a closure that makes synchronous libwebrtc `set_parameters` FFI calls
+/// (and may wait on `apply_lock`) off the caller's thread: on tokio's blocking
+/// pool when a runtime is available, otherwise on a short-lived thread. Keeps
+/// the room event fanout task and `PublishedTrack::drop` from stalling on the
+/// signaling thread.
+fn offload_camera_bounds_ffi<F>(work: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            drop(handle.spawn_blocking(work));
+        }
+        Err(_) => {
+            if let Err(error) = std::thread::Builder::new()
+                .name("petal-camera-bounds".to_string())
+                .spawn(work)
+            {
+                log::warn!("publisher: failed to spawn camera bounds apply thread: {error}");
+            }
+        }
+    }
+}
+
 struct ActiveCameraHandle {
     spec: ActiveCameraSpec,
     track: LocalVideoTrack,
     startup_floor_cancel: Option<CancellationToken>,
+    /// Whether this camera's `publish_options()` carried share-live bounds.
+    /// The SDK reuses those options on `LocalTrackRepublished`.
+    published_with_share_live: bool,
+    /// Windows startup allocation floor in this camera's `publish_options()`
+    /// and the publication's cancel token that release tasks derive from.
+    startup_floor: Option<(u64, CancellationToken)>,
 }
 
 struct CameraShareState {
@@ -1440,6 +1509,11 @@ struct CameraShareState {
 /// `state` is never held across libwebrtc FFI (`set_publishing_bitrate_bounds`
 /// / `clear_publishing_min_bitrate`). Re-reading `state` after acquiring
 /// `apply_lock` guarantees a delayed engage can never overwrite a later release.
+///
+/// Every FFI apply runs through [`offload_camera_bounds_ffi`], never on an
+/// async task or in `Drop`. Callers only update `state` inline; the offloaded
+/// apply re-reads it under `apply_lock`, so the last apply to run always
+/// reflects the latest transition however the blocking pool orders them.
 struct CameraShareCoexistence {
     state: Mutex<CameraShareState>,
     apply_lock: Mutex<()>,
@@ -1483,7 +1557,7 @@ impl CameraShareCoexistence {
         Some((state.policy.active_window_shares(), bounds))
     }
 
-    fn on_window_share_started(&self) {
+    fn on_window_share_started(self: &Arc<Self>) {
         let should_apply = {
             let mut state = self.state.lock_unpoisoned();
             let transition = state.policy.on_window_share_started();
@@ -1499,11 +1573,11 @@ impl CameraShareCoexistence {
             }
         };
         if should_apply {
-            self.apply_current_camera_bounds("window-share-started");
+            self.schedule_apply_current_camera_bounds("window-share-started");
         }
     }
 
-    fn on_window_share_stopped(&self) {
+    fn on_window_share_stopped(self: &Arc<Self>) {
         let should_apply = {
             let mut state = self.state.lock_unpoisoned();
             matches!(
@@ -1512,16 +1586,16 @@ impl CameraShareCoexistence {
             )
         };
         if should_apply {
-            self.apply_current_camera_bounds("window-share-stopped");
+            self.schedule_apply_current_camera_bounds("window-share-stopped");
         }
     }
 
     fn register_camera(
-        &self,
+        self: &Arc<Self>,
         track: LocalVideoTrack,
         base_max_bitrate: u64,
         published_with_share_live: bool,
-        startup_floor_parent_cancel: Option<CancellationToken>,
+        startup_floor: Option<(u64, CancellationToken)>,
     ) -> (u64, Option<CancellationToken>) {
         let (camera_id, startup_floor_cancel, needs_reconcile) = {
             let mut state = self.state.lock_unpoisoned();
@@ -1535,7 +1609,9 @@ impl CameraShareCoexistence {
             let transition = state.policy.on_camera_registered(id, base_max_bitrate);
             let share_live_now = matches!(transition, CameraSharePolicyTransition::Engaged(_));
             let startup_floor_cancel = if !share_live_now && !published_with_share_live {
-                startup_floor_parent_cancel.map(|parent| parent.child_token())
+                startup_floor
+                    .as_ref()
+                    .map(|(_, parent)| parent.child_token())
             } else {
                 None
             };
@@ -1546,6 +1622,8 @@ impl CameraShareCoexistence {
                 },
                 track,
                 startup_floor_cancel: startup_floor_cancel.clone(),
+                published_with_share_live,
+                startup_floor,
             });
             (
                 id,
@@ -1554,18 +1632,18 @@ impl CameraShareCoexistence {
             )
         };
         if needs_reconcile {
-            self.apply_current_camera_bounds("camera-publish-reconcile");
+            self.schedule_apply_current_camera_bounds("camera-publish-reconcile");
         }
         (camera_id, startup_floor_cancel)
     }
 
     fn reconcile_camera_after_publish(
-        &self,
+        self: &Arc<Self>,
         camera_id: u64,
         track: LocalVideoTrack,
         base_max_bitrate: u64,
         published_with_share_live: bool,
-        startup_floor_parent_cancel: Option<CancellationToken>,
+        startup_floor: Option<(u64, CancellationToken)>,
     ) -> Option<CancellationToken> {
         let (startup_floor_cancel, needs_reconcile) = {
             let mut state = self.state.lock_unpoisoned();
@@ -1584,7 +1662,9 @@ impl CameraShareCoexistence {
             let transition = state.policy.on_camera_registered(camera_id, base_max_bitrate);
             let share_live_now = matches!(transition, CameraSharePolicyTransition::Engaged(_));
             let startup_floor_cancel = if !share_live_now && !published_with_share_live {
-                startup_floor_parent_cancel.map(|parent| parent.child_token())
+                startup_floor
+                    .as_ref()
+                    .map(|(_, parent)| parent.child_token())
             } else {
                 None
             };
@@ -1595,6 +1675,8 @@ impl CameraShareCoexistence {
                 },
                 track,
                 startup_floor_cancel: startup_floor_cancel.clone(),
+                published_with_share_live,
+                startup_floor,
             });
             (
                 startup_floor_cancel,
@@ -1602,7 +1684,7 @@ impl CameraShareCoexistence {
             )
         };
         if needs_reconcile {
-            self.apply_current_camera_bounds("camera-republish-reconcile");
+            self.schedule_apply_current_camera_bounds("camera-republish-reconcile");
         }
         startup_floor_cancel
     }
@@ -1625,56 +1707,125 @@ impl CameraShareCoexistence {
             .can_release_startup_floor(camera_id)
     }
 
-    /// Re-apply the current share-live bounds when LiveKit SDK auto-republishes
-    /// the active camera track (`RoomEvent::LocalTrackRepublished`) so
-    /// `handle_restarted` cannot revert to stale initial `publish_options()`.
-    fn on_local_video_track_republished(&self, republished_track: &LocalVideoTrack) {
+    /// Handle a LiveKit SDK auto-republish of the active camera track
+    /// (`RoomEvent::LocalTrackRepublished`) so `handle_restarted` cannot leave
+    /// stale initial `publish_options()` bounds on the new sender. Blocking:
+    /// call it through [`offload_camera_bounds_ffi`].
+    fn on_local_video_track_republished(self: &Arc<Self>, republished_track: &LocalVideoTrack) {
         let _apply = self.apply_lock.lock_unpoisoned();
-        let target = {
-            let mut state = self.state.lock_unpoisoned();
+        let (active_shares, spec, action, restarted_floor_cancel) = {
+            let mut guard = self.state.lock_unpoisoned();
+            let state = &mut *guard;
             let active_shares = state.policy.active_window_shares();
-            let spec = {
-                let Some(cam) = state.active_camera.as_mut() else {
-                    return;
-                };
-                if cam.track.name() != republished_track.name() {
-                    return;
-                }
-                if active_shares > 0 {
+            let Some(cam) = state.active_camera.as_mut() else {
+                return;
+            };
+            if cam.track.name() != republished_track.name() {
+                return;
+            }
+            let desired = state.policy.desired_bounds_for(cam.spec.base_max_bitrate);
+            let action = camera_republish_action(
+                active_shares,
+                cam.published_with_share_live,
+                cam.startup_floor.as_ref().map(|(bps, _)| *bps),
+                desired,
+            );
+            let mut restarted_floor_cancel = None;
+            match action {
+                CameraRepublishAction::Apply(_) if active_shares > 0 => {
                     if let Some(token) = cam.startup_floor_cancel.take() {
                         token.cancel();
                     }
                 }
-                cam.spec
-            };
-            let bounds = state.policy.desired_bounds_for(spec.base_max_bitrate);
-            (active_shares, spec, bounds)
+                CameraRepublishAction::RestartStartupFloorRelease(_) => {
+                    // The new sender carries a fresh floor; the previous
+                    // release task watched the old one, so replace it.
+                    if let Some(token) = cam.startup_floor_cancel.take() {
+                        token.cancel();
+                    }
+                    let token = cam
+                        .startup_floor
+                        .as_ref()
+                        .map(|(_, parent)| parent.child_token());
+                    cam.startup_floor_cancel = token.clone();
+                    restarted_floor_cancel = token;
+                }
+                CameraRepublishAction::Apply(_) | CameraRepublishAction::Leave => {}
+            }
+            (active_shares, cam.spec, action, restarted_floor_cancel)
         };
-        let (active_shares, spec, bounds) = target;
-        match republished_track.set_publishing_bitrate_bounds(bounds.max_bitrate, bounds.min_bitrate)
-        {
-            Ok(changed) => {
-                if active_shares > 0 {
-                    log_camera_share_live_engaged(
-                        &republished_track.name(),
-                        active_shares,
-                        spec.base_max_bitrate,
-                        bounds,
-                        changed,
-                    );
-                } else if changed {
-                    log_camera_share_live_released(&republished_track.name(), bounds, changed);
+        match action {
+            CameraRepublishAction::Apply(bounds) => {
+                match republished_track
+                    .set_publishing_bitrate_bounds(bounds.max_bitrate, bounds.min_bitrate)
+                {
+                    Ok(changed) => {
+                        if active_shares > 0 {
+                            log_camera_share_live_engaged(
+                                &republished_track.name(),
+                                active_shares,
+                                spec.base_max_bitrate,
+                                bounds,
+                                changed,
+                            );
+                        } else if changed {
+                            log_camera_share_live_released(
+                                &republished_track.name(),
+                                bounds,
+                                changed,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "publisher: failed to re-apply share-live camera bounds after SDK republish on track '{}': {error}",
+                            republished_track.name()
+                        );
+                    }
                 }
             }
-            Err(error) => {
-                log::warn!(
-                    "publisher: failed to re-apply share-live camera bounds after SDK republish on track '{}': {error}",
-                    republished_track.name()
-                );
+            CameraRepublishAction::RestartStartupFloorRelease(floor_bps) => {
+                let Some(cancel) = restarted_floor_cancel else {
+                    return;
+                };
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => {
+                        log::info!(
+                            "publisher: SDK republished camera '{}' with its startup allocation floor={floor_bps}bps; restarting its release",
+                            republished_track.name()
+                        );
+                        let track = republished_track.clone();
+                        let coexistence = Arc::clone(self);
+                        let camera_id = spec.id;
+                        drop(handle.spawn(async move {
+                            release_startup_min_bitrate(
+                                track,
+                                floor_bps,
+                                cancel,
+                                Some((coexistence, camera_id)),
+                            )
+                            .await;
+                        }));
+                    }
+                    Err(_) => log::warn!(
+                        "publisher: no runtime to restart the camera startup floor release after SDK republish on track '{}'",
+                        republished_track.name()
+                    ),
+                }
             }
+            CameraRepublishAction::Leave => {}
         }
     }
 
+    /// Queue an apply of the current bounds onto the active camera, off the
+    /// caller's thread (see [`offload_camera_bounds_ffi`]).
+    fn schedule_apply_current_camera_bounds(self: &Arc<Self>, reason: &'static str) {
+        let coexistence = Arc::clone(self);
+        offload_camera_bounds_ffi(move || coexistence.apply_current_camera_bounds(reason));
+    }
+
+    /// Blocking: makes libwebrtc FFI calls. Use
+    /// [`Self::schedule_apply_current_camera_bounds`] from async code or `Drop`.
     fn apply_current_camera_bounds(&self, reason: &str) {
         let _apply = self.apply_lock.lock_unpoisoned();
         let target = {
@@ -1828,7 +1979,14 @@ async fn fanout_connect_events(
                         ..
                     } = &event
                     {
-                        coexistence.on_local_video_track_republished(video_track);
+                        // Blocking FFI under `apply_lock`: never run it on
+                        // this loop, which would hold back `RoomEvent`
+                        // delivery to the compositor and resilience tasks.
+                        let coexistence = Arc::clone(coexistence);
+                        let video_track = video_track.clone();
+                        offload_camera_bounds_ffi(move || {
+                            coexistence.on_local_video_track_republished(&video_track);
+                        });
                     }
                 }
                 if let Some(sender) = &compositor_tx {
@@ -3443,7 +3601,7 @@ impl RoomConnection<Arc<Room>> {
             track.clone(),
             base_max_bitrate,
             share_live_initial.is_some(),
-            startup_floor_bps.is_some().then(|| background_cancel.clone()),
+            startup_floor_bps.map(|bps| (bps, background_cancel.clone())),
         );
         // On Windows the camera carries the same startup defect the window share
         // had, on the same MF H.264 encoder, so it takes the same fix and the
@@ -10119,7 +10277,7 @@ impl PublishedTrack {
                         self.track.clone(),
                         base_max_bitrate,
                         share_live_initial.is_some(),
-                        startup_floor_bps.is_some().then(|| self.background_cancel.clone()),
+                        startup_floor_bps.map(|bps| (bps, self.background_cancel.clone())),
                     );
                 (
                     cancel,
@@ -12473,14 +12631,32 @@ async fn release_startup_min_bitrate(
         }
     }
     let clear_result = if let Some((coexistence, camera_id)) = camera_coexistence {
-        let _apply = coexistence.apply_lock.lock_unpoisoned();
-        if !coexistence.can_release_startup_floor(camera_id) {
-            log::info!(
-                "publisher: skipping camera startup allocation floor release (share-live coexistence active or camera superseded)"
-            );
-            return;
+        // `apply_lock` and the FFI below both block, so run them on the
+        // blocking pool rather than this async task.
+        let track = track.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            let _apply = coexistence.apply_lock.lock_unpoisoned();
+            if !coexistence.can_release_startup_floor(camera_id) {
+                return None;
+            }
+            Some(track.clear_publishing_min_bitrate())
+        })
+        .await;
+        match joined {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                log::info!(
+                    "publisher: skipping camera startup allocation floor release (share-live coexistence active or camera superseded)"
+                );
+                return;
+            }
+            Err(error) => {
+                log::warn!(
+                    "publisher: camera startup allocation floor release task failed: {error}"
+                );
+                return;
+            }
         }
-        track.clear_publishing_min_bitrate()
     } else {
         track.clear_publishing_min_bitrate()
     };
@@ -14420,7 +14596,7 @@ mod tests {
 
     #[test]
     fn window_share_coexistence_release_guard_is_idempotent() {
-        let coexistence = CameraShareCoexistence::new();
+        let coexistence = Arc::new(CameraShareCoexistence::new());
         coexistence.on_window_share_started();
         coexistence.on_window_share_started();
         assert_eq!(
@@ -14462,5 +14638,120 @@ mod tests {
                 .active_window_shares(),
             0
         );
+    }
+    #[test]
+    fn camera_republish_keeps_the_startup_floor_when_no_share_was_ever_live() {
+        let base = camera_video_encoding(1280, 720, 30.0).max_bitrate;
+        let no_share =
+            camera_share_live_bounds(base, 0, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+        // Published with the Windows startup floor and no share live: the SDK
+        // republish restores that floor, so it is left in place and its
+        // release restarts instead of being cleared on the spot (#225 / #275).
+        assert_eq!(
+            camera_republish_action(0, false, Some(CAMERA_MIN_BITRATE_BPS), no_share),
+            CameraRepublishAction::RestartStartupFloorRelease(CAMERA_MIN_BITRATE_BPS)
+        );
+        // No startup floor (macOS, or PETAL_CAMERA_MIN_BITRATE=0): nothing to do.
+        assert_eq!(
+            camera_republish_action(0, false, None, no_share),
+            CameraRepublishAction::Leave
+        );
+    }
+
+    #[test]
+    fn camera_republish_reapplies_bounds_the_sdk_options_cannot_restore() {
+        let base = camera_video_encoding(1920, 1080, 30.0).max_bitrate;
+        let share_live =
+            camera_share_live_bounds(base, 1, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+        let no_share =
+            camera_share_live_bounds(base, 0, true, Some(CAMERA_SHARE_LIVE_MIN_BITRATE_BPS));
+        // A share is live: share-live bounds win whatever the options carried.
+        assert_eq!(
+            camera_republish_action(1, false, Some(CAMERA_MIN_BITRATE_BPS), share_live),
+            CameraRepublishAction::Apply(share_live)
+        );
+        assert_eq!(
+            camera_republish_action(2, true, None, share_live),
+            CameraRepublishAction::Apply(share_live)
+        );
+        // Published under share-live bounds, share since stopped: the stale
+        // capped options are replaced with the base ceiling and no floor.
+        assert_eq!(
+            camera_republish_action(0, true, None, no_share),
+            CameraRepublishAction::Apply(CameraBitrateBounds {
+                max_bitrate: base,
+                min_bitrate: None,
+            })
+        );
+    }
+
+    #[test]
+    fn offload_camera_bounds_ffi_never_runs_on_the_calling_thread() {
+        fn assert_offloaded() {
+            let caller = std::thread::current().id();
+            let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            offload_camera_bounds_ffi(move || {
+                // Blocks until the caller has returned from the offload call;
+                // run inline, this would stall the caller for the full timeout.
+                let gated = gate_rx
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .is_ok();
+                done_tx.send((std::thread::current().id(), gated)).unwrap();
+            });
+            gate_tx.send(()).unwrap();
+            let (ran_on, gated) = done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            assert_ne!(ran_on, caller);
+            assert!(
+                gated,
+                "offloaded work must not run before the caller returns"
+            );
+        }
+
+        // `PublishedTrack::drop` outside any runtime.
+        assert_offloaded();
+        // The room event fanout task on a tokio runtime.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async { assert_offloaded() });
+    }
+
+    #[test]
+    fn window_share_stop_does_not_block_on_a_held_apply_lock() {
+        let coexistence = Arc::new(CameraShareCoexistence::new());
+        let track = LocalVideoTrack::create_video_track(
+            "petal-camera-test",
+            RtcVideoSource::Native(camera_video_source(1280, 720)),
+        );
+        coexistence.register_camera(track, CAMERA_MAX_BITRATE_BPS, false, None);
+        coexistence.on_window_share_started();
+
+        // A slow FFI apply elsewhere holds `apply_lock`. The 1 -> 0 release
+        // (the `PublishedTrack::drop` path) must still return at once.
+        let held = coexistence.apply_lock.lock_unpoisoned();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let stopper = Arc::clone(&coexistence);
+        std::thread::spawn(move || {
+            stopper.on_window_share_stopped();
+            done_tx.send(()).unwrap();
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "on_window_share_stopped blocked on apply_lock"
+        );
+        assert_eq!(
+            coexistence
+                .state
+                .lock_unpoisoned()
+                .policy
+                .active_window_shares(),
+            0
+        );
+        drop(held);
     }
 }

@@ -255,10 +255,13 @@ int32_t MfH264EncoderImpl::InitEncode(const VideoCodec* codec_settings,
   height_ = codec_settings->height;
   max_framerate_ = codec_settings->maxFramerate > 0 ? codec_settings->maxFramerate : 30;
   target_bps_ = codec_settings->startBitrate * 1000;
-  codec_mode_ = codec_settings->mode;
+  const VideoCodecMode codec_mode = codec_settings->mode;
+  codec_mode_.store(codec_mode, std::memory_order_release);
+  quality_scaling_enabled_.store(codec_mode == VideoCodecMode::kRealtimeVideo,
+                                 std::memory_order_release);
   // A screen share is interactive, so its MFT is kept shallow: a stale frame is
   // less useful than the newest one. A camera keeps the unbounded default.
-  low_latency_ = codec_mode_ == VideoCodecMode::kScreensharing;
+  low_latency_ = codec_mode == VideoCodecMode::kScreensharing;
   set_rates_calls_ = 0;
 
   if (width_ <= 0 || height_ <= 0) {
@@ -1238,7 +1241,8 @@ void MfH264EncoderImpl::SetRates(const RateControlParameters& parameters) {
 // i.e. E_NOTIMPL), so they could never have taken effect.
 MfH264EncoderImpl::RateControlPolicy
 MfH264EncoderImpl::ResolveRateControlPolicy(const char** source) const {
-  if (codec_mode_ == VideoCodecMode::kScreensharing) {
+  const VideoCodecMode codec_mode = codec_mode_.load(std::memory_order_acquire);
+  if (codec_mode == VideoCodecMode::kScreensharing) {
     // CBR, unconditionally: the mode this replaced was whatever the driver's own
     // default happened to be, which is not something a cross-vendor validation
     // can reason about.
@@ -1284,7 +1288,8 @@ void MfH264EncoderImpl::ApplyRateControlPolicy(RateControlPolicy policy,
   // sink does not capture libwebrtc INFO output, so an INFO line here is
   // invisible in petal.log and silently makes every rate-control A/B
   // unreadable.
-  const char* codec_mode_name = codec_mode_ == VideoCodecMode::kScreensharing
+  const VideoCodecMode codec_mode = codec_mode_.load(std::memory_order_acquire);
+  const char* codec_mode_name = codec_mode == VideoCodecMode::kScreensharing
                                     ? "screensharing"
                                     : "realtime";
   if (!codec_api_) {
@@ -1344,11 +1349,14 @@ VideoEncoder::EncoderInfo MfH264EncoderImpl::GetEncoderInfo() const {
   EncoderInfo info;
   info.supports_native_handle = false;
   info.implementation_name = "MF H264 Encoder (hardware)";
-  if (codec_mode_ == VideoCodecMode::kScreensharing) {
-    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
-  } else {
+  // Screensharing keeps ScalingSettings::kOff for native text sharpness. QP
+  // scaling is advertised only after InitEncode() has confirmed a realtime
+  // camera encoder, so a query before InitEncode() also reports kOff.
+  if (quality_scaling_enabled_.load(std::memory_order_acquire)) {
     info.scaling_settings = VideoEncoder::ScalingSettings(
         kLowH264QpThreshold, kHighH264QpThreshold);
+  } else {
+    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
   }
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;

@@ -495,6 +495,11 @@ resolution down gracefully.
     so shared-window text stays at native resolution.
   - Realtime camera (`kRealtimeVideo`) returns
     `VideoEncoder::ScalingSettings(kLowH264QpThreshold, kHighH264QpThreshold)`.
+  - `codec_mode_` is a `std::atomic<VideoCodecMode>` because the `const`
+    `GetEncoderInfo()` can run on a different WebRTC queue than `InitEncode()`.
+    Scaling is gated on a separate `std::atomic<bool> quality_scaling_enabled_`
+    that `InitEncode()` sets only for `kRealtimeVideo`, so any query before
+    `InitEncode()` (including on a screenshare encoder) reports `kOff`.
   When WebRTC adapts resolution down/up, `Release()` -> `InitEncode()` already
   reuses the existing MFT in place via `InitMft`'s `reuse` path without allocating
   a new hardware encoder session.
