@@ -82,6 +82,62 @@ enum ShareStartSurface {
     SystemPicker,
 }
 
+/// #274: maximum time the hover tab's optimistic share border may remain
+/// visible before publish confirmation arrives. If `start_share` is still in
+/// flight after this budget, the border is retracted and the tab returns to
+/// idle with no error toast; if `start_share` later succeeds,
+/// `reconcile_share_border` + `emit_share_state_changed(..., true)` restore
+/// the live state.
+#[cfg(target_os = "macos")]
+const OPTIMISTIC_BORDER_RETRACT_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Cancels an in-flight optimistic-border retraction timer as soon as
+/// `start_share` returns or is dropped. Holding `finished` as a `Mutex<bool>`
+/// guarantees a retraction callback that races with completion cannot
+/// interleave after `reconcile_share_border` or `emit_share_state_changed`.
+#[cfg(target_os = "macos")]
+struct OptimisticBorderRetractGuard {
+    cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    finished: Arc<Mutex<bool>>,
+}
+
+#[cfg(target_os = "macos")]
+impl OptimisticBorderRetractGuard {
+    fn disarm(&mut self) {
+        *self.finished.lock_unpoisoned() = true;
+        if let Some(tx) = self.cancel_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for OptimisticBorderRetractGuard {
+    fn drop(&mut self) {
+        self.disarm();
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn run_optimistic_border_retract_guard(
+    mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
+    deadline: Duration,
+    finished: Arc<Mutex<bool>>,
+    on_retract: impl FnOnce(),
+) -> bool {
+    tokio::select! {
+        _ = &mut cancel_rx => false,
+        _ = tokio::time::sleep(deadline) => {
+            let done = finished.lock_unpoisoned();
+            if *done {
+                return false;
+            }
+            on_retract();
+            true
+        }
+    }
+}
+
 fn share_border_start_timing(surface: ShareStartSurface) -> ShareBorderStartTiming {
     match surface {
         ShareStartSurface::HoverTab => ShareBorderStartTiming::Optimistic,
@@ -537,12 +593,59 @@ pub(crate) async fn toggle_share_for_window_with_color(
         let focus_attempt = begin_share_focus_attempt(window_id);
         hand_back_selected_source_immediately(app, focus_attempt);
         let color = share_color_or_default(color.as_deref());
-        if share_border_start_timing(ShareStartSurface::HoverTab)
+        let mut retract_guard = if share_border_start_timing(ShareStartSurface::HoverTab)
             == ShareBorderStartTiming::Optimistic
         {
             show_share_border_optimistically(app, source_kind, window_id, frame, &color);
+            if crate::share_border::shows_sharer_border(source_kind) {
+                let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                let finished = Arc::new(Mutex::new(false));
+                let finished_for_task = finished.clone();
+                let app_for_retract = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = run_optimistic_border_retract_guard(
+                        cancel_rx,
+                        OPTIMISTIC_BORDER_RETRACT_DEADLINE,
+                        finished_for_task,
+                        move || {
+                            let still_inactive = tauri::Manager::try_state::<
+                                crate::session::SessionState,
+                            >(&app_for_retract)
+                            .is_none_or(|session| !session.is_share_active(window_id));
+                            if still_inactive {
+                                if let Some(border_id) =
+                                    with_share_state(|s| s.remove_border(window_id))
+                                {
+                                    log::info!(
+                                        "hover_tab: retracting unconfirmed optimistic share border {border_id} for window {window_id} after {}ms (#274)",
+                                        OPTIMISTIC_BORDER_RETRACT_DEADLINE.as_millis()
+                                    );
+                                    crate::share_border::hide_share_border(
+                                        &app_for_retract,
+                                        border_id,
+                                    );
+                                }
+                                emit_share_state_changed(&app_for_retract, window_id, false);
+                            }
+                        },
+                    )
+                    .await;
+                });
+                Some(OptimisticBorderRetractGuard {
+                    cancel_tx: Some(cancel_tx),
+                    finished,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let start_result = crate::session::start_share(app, state, window_id, frame).await;
+        if let Some(guard) = retract_guard.as_mut() {
+            guard.disarm();
         }
-        if let Err(error) = crate::session::start_share(app, state, window_id, frame).await {
+        if let Err(error) = start_result {
             invalidate_share_focus_attempt(ShareFocusLifecycle::StartFailed(focus_attempt));
             // A not-found was already reported, at the right level, by the
             // capture-start site (PETAL-DESKTOP-3D/-1N duplicated it).
@@ -4444,6 +4547,128 @@ mod tests {
             drag_nudge_with(&fake, &lock, WID, FRAME);
             assert_eq!(fake.lookup_saw_lock_free.get(), None);
             assert!(fake.placed.borrow().is_empty());
+        }
+    }
+
+    mod optimistic_border_retract_guard {
+        use super::super::{
+            run_optimistic_border_retract_guard, OptimisticBorderRetractGuard,
+            OPTIMISTIC_BORDER_RETRACT_DEADLINE,
+        };
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        #[tokio::test(start_paused = true)]
+        async fn retracts_after_three_seconds_when_unconfirmed() {
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let finished = Arc::new(Mutex::new(false));
+            let retracted = Arc::new(AtomicUsize::new(0));
+            let retracted_clone = retracted.clone();
+
+            let _guard = OptimisticBorderRetractGuard {
+                cancel_tx: Some(cancel_tx),
+                finished: finished.clone(),
+            };
+            let handle = tokio::spawn(run_optimistic_border_retract_guard(
+                cancel_rx,
+                OPTIMISTIC_BORDER_RETRACT_DEADLINE,
+                finished,
+                move || {
+                    retracted_clone.fetch_add(1, Ordering::SeqCst);
+                },
+            ));
+
+            tokio::time::advance(Duration::from_millis(2_999)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(retracted.load(Ordering::SeqCst), 0);
+
+            tokio::time::advance(Duration::from_millis(2)).await;
+            assert!(handle.await.unwrap());
+            assert_eq!(retracted.load(Ordering::SeqCst), 1);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn does_not_retract_when_confirmed_before_deadline() {
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let finished = Arc::new(Mutex::new(false));
+            let retracted = Arc::new(AtomicBool::new(false));
+            let retracted_clone = retracted.clone();
+
+            let mut guard = OptimisticBorderRetractGuard {
+                cancel_tx: Some(cancel_tx),
+                finished: finished.clone(),
+            };
+            let handle = tokio::spawn(run_optimistic_border_retract_guard(
+                cancel_rx,
+                OPTIMISTIC_BORDER_RETRACT_DEADLINE,
+                finished,
+                move || {
+                    retracted_clone.store(true, Ordering::SeqCst);
+                },
+            ));
+
+            tokio::time::advance(Duration::from_secs(1)).await;
+            guard.disarm();
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert!(!handle.await.unwrap());
+            assert!(!retracted.load(Ordering::SeqCst));
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn dropping_guard_cancels_retraction_even_without_explicit_disarm() {
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let finished = Arc::new(Mutex::new(false));
+            let retracted = Arc::new(AtomicBool::new(false));
+            let retracted_clone = retracted.clone();
+
+            let guard = OptimisticBorderRetractGuard {
+                cancel_tx: Some(cancel_tx),
+                finished: finished.clone(),
+            };
+            let handle = tokio::spawn(run_optimistic_border_retract_guard(
+                cancel_rx,
+                OPTIMISTIC_BORDER_RETRACT_DEADLINE,
+                finished,
+                move || {
+                    retracted_clone.store(true, Ordering::SeqCst);
+                },
+            ));
+
+            drop(guard);
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert!(!handle.await.unwrap());
+            assert!(!retracted.load(Ordering::SeqCst));
+        }
+
+        #[test]
+        fn hover_tab_toggle_wires_retract_guard_without_toast() {
+            let source = include_str!("hover_tab.rs");
+            let start = source
+                .find("pub(crate) async fn toggle_share_for_window_with_color(")
+                .expect("toggle_share_for_window_with_color exists");
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").expect("function end")];
+            let guard_start = body
+                .find("run_optimistic_border_retract_guard(")
+                .expect("optimistic border retract guard must be wired in toggle_share_for_window_with_color");
+            let start_share = body
+                .find("crate::session::start_share(app, state, window_id, frame).await")
+                .expect("start_share call exists");
+            assert!(
+                guard_start < start_share,
+                "retract guard must arm before awaiting start_share"
+            );
+            let guard_block = &body[guard_start..start_share];
+            assert!(
+                guard_block.contains("hide_share_border")
+                    && guard_block.contains("emit_share_state_changed(&app_for_retract, window_id, false)"),
+                "retract guard must hide the optimistic border and return the tab to idle"
+            );
+            assert!(
+                !guard_block.contains("emit_share_error"),
+                "retracting an unconfirmed optimistic border must not show an error toast (#274)"
+            );
         }
     }
 }
