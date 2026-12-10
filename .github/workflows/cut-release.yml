@@ -67,14 +67,14 @@ jobs:
 
       # The PAT is used for checkout so the later push carries admin bypass and
       # the tag push triggers release.yml. Dry runs use the default token.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: main
           fetch-depth: 0
           token: ${{ inputs.dry_run && github.token || secrets.RELEASE_PUSH_TOKEN }}
           persist-credentials: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
 

@@ -152,6 +152,15 @@ const PROACTIVE_SILENT_GRACE: Duration = Duration::from_secs(3);
 /// engine picks our `SignalReconnect` up near-instantly, so 10s is generous.
 const PROACTIVE_ATTRIBUTION_WINDOW: Duration = Duration::from_secs(10);
 
+/// #274: deadline for a proactive `SignalReconnect` to produce a
+/// `RoomEvent::Reconnecting` (or settle via `Reconnected`/`Disconnected`)
+/// before escalating once to `SimulateScenario::FullReconnect`.
+const PROACTIVE_SIGNAL_RECONNECT_DEADLINE: Duration = Duration::from_secs(5);
+
+/// #274: deadline for the single `FullReconnect` escalation to show life
+/// before surfacing the existing connection-lost toast.
+const PROACTIVE_FULL_RECONNECT_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Issue #18 trigger debounce: one physical network event (interface flip,
 /// VPN toggle) produces a burst of `SCDynamicStore` notifications; coalesce
 /// anything within this window into the single reconnect already triggered.
@@ -378,6 +387,7 @@ fn start_room_event_watcher(
             }
             match event {
                 livekit::RoomEvent::Reconnecting => {
+                    record_proactive_reconnect_observed();
                     let Some(app) = app.as_ref() else {
                         continue;
                     };
@@ -416,6 +426,7 @@ fn start_room_event_watcher(
                     }
                 }
                 livekit::RoomEvent::Reconnected => {
+                    record_proactive_reconnect_observed();
                     let Some(app) = app.as_ref() else {
                         continue;
                     };
@@ -459,6 +470,7 @@ fn start_room_event_watcher(
                     );
                 }
                 livekit::RoomEvent::Disconnected { reason } => {
+                    record_proactive_reconnect_observed();
                     reconnect_epoch.fetch_add(1, Ordering::SeqCst);
                     share_repair_epoch.fetch_add(1, Ordering::SeqCst);
                     reconnecting_shown.store(false, Ordering::SeqCst);
@@ -555,6 +567,152 @@ fn mark_sleep_correlated() {
 /// enough. Cleared on `Reconnected` or on a failed trigger.
 static PROACTIVE_RECONNECT_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// #274: monotonic attempt counter and highest observed room-event sequence so
+/// a proactive `SignalReconnect` that never produces `Reconnecting` can detect
+/// silence by its deadline and escalate once to `FullReconnect`.
+static PROACTIVE_RECONNECT_SEQ: AtomicU64 = AtomicU64::new(0);
+static PROACTIVE_RECONNECT_OBSERVED_SEQ: AtomicU64 = AtomicU64::new(0);
+static PROACTIVE_RECONNECT_NOTIFY: std::sync::OnceLock<Arc<tokio::sync::Notify>> =
+    std::sync::OnceLock::new();
+
+fn proactive_reconnect_notify() -> Arc<tokio::sync::Notify> {
+    PROACTIVE_RECONNECT_NOTIFY
+        .get_or_init(|| Arc::new(tokio::sync::Notify::new()))
+        .clone()
+}
+
+fn begin_proactive_reconnect_attempt() -> u64 {
+    PROACTIVE_RECONNECT_SEQ
+        .fetch_add(1, Ordering::SeqCst)
+        .saturating_add(1)
+}
+
+fn record_proactive_reconnect_observed() {
+    let current = PROACTIVE_RECONNECT_SEQ.load(Ordering::SeqCst);
+    PROACTIVE_RECONNECT_OBSERVED_SEQ.fetch_max(current, Ordering::SeqCst);
+    proactive_reconnect_notify().notify_waiters();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProactiveReconnectOutcome {
+    SignalTriggerFailed,
+    ObservedBeforeDeadline,
+    CancelledByGeneration,
+    EscalatedAndObserved,
+    EscalationTriggerFailed,
+    EscalationTimedOut,
+}
+
+async fn wait_for_proactive_observation(
+    deadline: Duration,
+    notify: &tokio::sync::Notify,
+    has_observed: &impl Fn() -> bool,
+    is_current: &impl Fn() -> bool,
+) -> Option<bool> {
+    let sleep = tokio::time::sleep(deadline);
+    tokio::pin!(sleep);
+    loop {
+        if !is_current() {
+            return None;
+        }
+        if has_observed() {
+            return Some(true);
+        }
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        // Re-check after registering the waiter so no notification is missed.
+        if !is_current() {
+            return None;
+        }
+        if has_observed() {
+            return Some(true);
+        }
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = &mut sleep => {
+                if !is_current() {
+                    return None;
+                }
+                return Some(has_observed());
+            }
+        }
+    }
+}
+
+/// #274: run a proactive `SignalReconnect` with a deadline. If the SDK never
+/// enters `Reconnecting` (or settles) before `signal_deadline`, escalate once
+/// to `FullReconnect`; if that fails or never produces a room event before
+/// `full_deadline`, surface the existing connection-lost toast.
+#[allow(clippy::too_many_arguments)]
+async fn run_proactive_reconnect_with_escalation<
+    E,
+    SignalFut,
+    FullFut,
+>(
+    source_label: &str,
+    signal_deadline: Duration,
+    full_deadline: Duration,
+    notify: Arc<tokio::sync::Notify>,
+    trigger_signal: impl FnOnce() -> SignalFut,
+    trigger_full: impl FnOnce() -> FullFut,
+    has_observed: impl Fn() -> bool,
+    is_current: impl Fn() -> bool,
+    clear_markers: impl Fn(),
+    emit_connection_lost: impl FnOnce(),
+) -> ProactiveReconnectOutcome
+where
+    E: std::fmt::Display,
+    SignalFut: Future<Output = Result<(), E>>,
+    FullFut: Future<Output = Result<(), E>>,
+{
+    if let Err(e) = trigger_signal().await {
+        log::warn!("resilience: failed to trigger proactive reconnect after {source_label}: {e}");
+        clear_markers();
+        return ProactiveReconnectOutcome::SignalTriggerFailed;
+    }
+
+    match wait_for_proactive_observation(signal_deadline, &notify, &has_observed, &is_current).await
+    {
+        None => {
+            clear_markers();
+            return ProactiveReconnectOutcome::CancelledByGeneration;
+        }
+        Some(true) => return ProactiveReconnectOutcome::ObservedBeforeDeadline,
+        Some(false) => {}
+    }
+
+    log::warn!(
+        "resilience: proactive SignalReconnect after {source_label} did not reach Reconnecting \
+         within {signal_deadline:?} -- escalating once to FullReconnect (#274)"
+    );
+    if let Err(e) = trigger_full().await {
+        log::warn!(
+            "resilience: proactive FullReconnect escalation after {source_label} failed: {e} \
+             -- surfacing connection-lost toast (#274)"
+        );
+        clear_markers();
+        emit_connection_lost();
+        return ProactiveReconnectOutcome::EscalationTriggerFailed;
+    }
+
+    match wait_for_proactive_observation(full_deadline, &notify, &has_observed, &is_current).await {
+        None => {
+            clear_markers();
+            ProactiveReconnectOutcome::CancelledByGeneration
+        }
+        Some(true) => ProactiveReconnectOutcome::EscalatedAndObserved,
+        Some(false) => {
+            log::warn!(
+                "resilience: proactive FullReconnect escalation after {source_label} did not \
+                 produce a room event within {full_deadline:?} -- surfacing connection-lost toast (#274)"
+            );
+            clear_markers();
+            emit_connection_lost();
+            ProactiveReconnectOutcome::EscalationTimedOut
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProactiveReconnectSource {
     NetworkChange,
@@ -582,6 +740,7 @@ fn trigger_proactive_reconnect(app: &AppHandle, source: ProactiveReconnectSource
         );
         return;
     };
+    let generation = session.current_room_generation();
 
     if source == ProactiveReconnectSource::NetworkChange {
         emit(app, ResilienceEvent::NetworkChanged);
@@ -590,28 +749,55 @@ fn trigger_proactive_reconnect(app: &AppHandle, source: ProactiveReconnectSource
         NETWORK_CHANGE_PENDING.store(false, Ordering::SeqCst);
     }
     *PROACTIVE_RECONNECT_AT.lock_unpoisoned() = Some(Instant::now());
+    let attempt_seq = begin_proactive_reconnect_attempt();
 
     log::info!(
-        "resilience: triggering proactive reconnect after {} ({} active share(s))",
+        "resilience: triggering proactive reconnect after {} ({} active share(s), seq={attempt_seq})",
         source.label(),
         shares.len()
     );
 
     let room = publisher.room();
+    let app = app.clone();
+    let notify = proactive_reconnect_notify();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = room
-            .simulate_scenario(livekit::SimulateScenario::SignalReconnect)
-            .await
-        {
-            log::warn!(
-                "resilience: failed to trigger proactive reconnect after {}: {e}",
-                source.label()
-            );
-            if source == ProactiveReconnectSource::NetworkChange {
-                NETWORK_CHANGE_PENDING.store(false, Ordering::SeqCst);
-            }
-            *PROACTIVE_RECONNECT_AT.lock_unpoisoned() = None;
-        }
+        let room_for_signal = room.clone();
+        let room_for_full = room;
+        let generation_check = generation.clone();
+        let app_for_toast = app.clone();
+        let _ = run_proactive_reconnect_with_escalation(
+            source.label(),
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            move || async move {
+                room_for_signal
+                    .simulate_scenario(livekit::SimulateScenario::SignalReconnect)
+                    .await
+            },
+            move || async move {
+                room_for_full
+                    .simulate_scenario(livekit::SimulateScenario::FullReconnect)
+                    .await
+            },
+            move || PROACTIVE_RECONNECT_OBSERVED_SEQ.load(Ordering::SeqCst) >= attempt_seq,
+            move || generation_check.is_current(),
+            move || {
+                if source == ProactiveReconnectSource::NetworkChange {
+                    NETWORK_CHANGE_PENDING.store(false, Ordering::SeqCst);
+                }
+                *PROACTIVE_RECONNECT_AT.lock_unpoisoned() = None;
+            },
+            move || {
+                emit(
+                    &app_for_toast,
+                    ResilienceEvent::Disconnected {
+                        reason: "ConnectionLost".to_string(),
+                    },
+                );
+            },
+        )
+        .await;
     });
 }
 
@@ -1420,43 +1606,10 @@ fn on_network_store_change(
         next.describe()
     );
 
-    // Look the CURRENT room up at fire time (issue #18 lifecycle fix) --
-    // when no room is joined there is nothing to reconnect and nothing to
-    // toast; a real change is still logged above for diagnosability.
-    let Some(session) = state.app.try_state::<crate::session::SessionState>() else {
-        return;
-    };
-    let (publisher, _identity, _shares) = session.shared_windows_snapshot();
-    let Some(publisher) = publisher else {
-        log::info!("resilience: network changed while not in a room -- nothing to reconnect");
-        return;
-    };
-
-    emit(&state.app, ResilienceEvent::NetworkChanged);
-    NETWORK_CHANGE_PENDING.store(true, Ordering::SeqCst);
-    *PROACTIVE_RECONNECT_AT.lock_unpoisoned() = Some(Instant::now());
-
-    let room = publisher.room();
-    tauri::async_runtime::spawn(async move {
-        // `SimulateScenario::SignalReconnect` (a real, non-test-gated public
-        // `Room` method -- see module doc comment) closes the signalling
-        // channel locally, which the engine's own resume/backoff machinery
-        // then picks up immediately instead of waiting on WebRTC's own
-        // (much slower) ICE-failure detection. This is the SPEC.md §4.8
-        // "trigger ICE restart... don't tear down the PeerConnection"
-        // requirement: a resume reuses the existing PeerConnection (ICE-
-        // restarting it), it does not recreate one.
-        if let Err(e) = room
-            .simulate_scenario(livekit::SimulateScenario::SignalReconnect)
-            .await
-        {
-            log::warn!(
-                "resilience: failed to trigger proactive reconnect after network change: {e}"
-            );
-            NETWORK_CHANGE_PENDING.store(false, Ordering::SeqCst);
-            *PROACTIVE_RECONNECT_AT.lock_unpoisoned() = None;
-        }
-    });
+    // Delegate to the single proactive-reconnect path so network-change
+    // triggers get the same #274 SignalReconnect deadline, single
+    // FullReconnect escalation, and connection-lost toast fallback.
+    trigger_proactive_reconnect(&state.app, ProactiveReconnectSource::NetworkChange);
 }
 
 /// The per-tick seam of the audio device watch. The spawned poll implements this
@@ -2451,5 +2604,201 @@ mod tests {
             PrimaryNetworkSnapshot::default().describe(),
             "interface=<none> router=<none>"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proactive_signal_reconnect_does_not_escalate_when_reconnecting_arrives_in_time() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let observed = Arc::new(AtomicBool::new(false));
+        let full_calls = Arc::new(AtomicU64::new(0));
+        let toasts = Arc::new(AtomicU64::new(0));
+
+        let notify_bg = notify.clone();
+        let observed_bg = observed.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            observed_bg.store(true, Ordering::SeqCst);
+            notify_bg.notify_waiters();
+        });
+
+        let full_c = full_calls.clone();
+        let toast_c = toasts.clone();
+        let obs_c = observed.clone();
+        let outcome = run_proactive_reconnect_with_escalation(
+            "network change",
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            || async { Ok::<(), &str>(()) },
+            move || {
+                full_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok::<(), &str>(()) }
+            },
+            move || obs_c.load(Ordering::SeqCst),
+            || true,
+            || {},
+            move || {
+                toast_c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, ProactiveReconnectOutcome::ObservedBeforeDeadline);
+        assert_eq!(full_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(toasts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proactive_signal_reconnect_escalates_once_to_full_reconnect_after_deadline() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let observed = Arc::new(AtomicBool::new(false));
+        let full_calls = Arc::new(AtomicU64::new(0));
+        let toasts = Arc::new(AtomicU64::new(0));
+
+        let notify_bg = notify.clone();
+        let observed_bg = observed.clone();
+        let full_c = full_calls.clone();
+        let toast_c = toasts.clone();
+        let obs_c = observed.clone();
+        let outcome = run_proactive_reconnect_with_escalation(
+            "network change",
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            || async { Ok::<(), &str>(()) },
+            move || {
+                full_c.fetch_add(1, Ordering::SeqCst);
+                let notify_inner = notify_bg.clone();
+                let obs_inner = observed_bg.clone();
+                async move {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        obs_inner.store(true, Ordering::SeqCst);
+                        notify_inner.notify_waiters();
+                    });
+                    Ok::<(), &str>(())
+                }
+            },
+            move || obs_c.load(Ordering::SeqCst),
+            || true,
+            || {},
+            move || {
+                toast_c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, ProactiveReconnectOutcome::EscalatedAndObserved);
+        assert_eq!(full_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(toasts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proactive_full_reconnect_failure_surfaces_connection_lost_toast() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let full_calls = Arc::new(AtomicU64::new(0));
+        let toasts = Arc::new(AtomicU64::new(0));
+        let cleared = Arc::new(AtomicBool::new(false));
+
+        let full_c = full_calls.clone();
+        let toast_c = toasts.clone();
+        let cleared_c = cleared.clone();
+        let outcome = run_proactive_reconnect_with_escalation(
+            "network change",
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            || async { Ok::<(), &str>(()) },
+            move || {
+                full_c.fetch_add(1, Ordering::SeqCst);
+                async { Err::<(), &str>("engine closed") }
+            },
+            || false,
+            || true,
+            move || cleared_c.store(true, Ordering::SeqCst),
+            move || {
+                toast_c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, ProactiveReconnectOutcome::EscalationTriggerFailed);
+        assert_eq!(full_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(toasts.load(Ordering::SeqCst), 1);
+        assert!(cleared.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proactive_full_reconnect_silence_surfaces_connection_lost_toast() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let full_calls = Arc::new(AtomicU64::new(0));
+        let toasts = Arc::new(AtomicU64::new(0));
+
+        let full_c = full_calls.clone();
+        let toast_c = toasts.clone();
+        let outcome = run_proactive_reconnect_with_escalation(
+            "network change",
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            || async { Ok::<(), &str>(()) },
+            move || {
+                full_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok::<(), &str>(()) }
+            },
+            || false,
+            || true,
+            || {},
+            move || {
+                toast_c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, ProactiveReconnectOutcome::EscalationTimedOut);
+        assert_eq!(full_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(toasts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proactive_reconnect_escalation_cancels_when_room_generation_changes() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let current = Arc::new(AtomicBool::new(true));
+        let full_calls = Arc::new(AtomicU64::new(0));
+        let toasts = Arc::new(AtomicU64::new(0));
+
+        let cur_bg = current.clone();
+        let notify_bg = notify.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            cur_bg.store(false, Ordering::SeqCst);
+            notify_bg.notify_waiters();
+        });
+
+        let full_c = full_calls.clone();
+        let toast_c = toasts.clone();
+        let cur_c = current.clone();
+        let outcome = run_proactive_reconnect_with_escalation(
+            "network change",
+            PROACTIVE_SIGNAL_RECONNECT_DEADLINE,
+            PROACTIVE_FULL_RECONNECT_DEADLINE,
+            notify,
+            || async { Ok::<(), &str>(()) },
+            move || {
+                full_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok::<(), &str>(()) }
+            },
+            || false,
+            move || cur_c.load(Ordering::SeqCst),
+            || {},
+            move || {
+                toast_c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        assert_eq!(outcome, ProactiveReconnectOutcome::CancelledByGeneration);
+        assert_eq!(full_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(toasts.load(Ordering::SeqCst), 0);
     }
 }
