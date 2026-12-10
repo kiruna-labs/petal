@@ -239,6 +239,218 @@ where
 const SHARE_PUBLISH_RECONNECT_SETTLE: Duration = Duration::from_secs(10);
 const SHARE_PUBLISH_RECONNECT_POLL: Duration = Duration::from_millis(100);
 
+/// #274: wall-clock budget for the initial `media_publish` before entering the
+/// adopt-or-republish recovery window, and the grace window during which a
+/// slow in-flight publish can still be adopted while one bounded republish is
+/// attempted. Worst-case wall-clock bound for a hung publish is 20 s (12 + 8).
+const SHARE_MEDIA_PUBLISH_BUDGET: Duration = Duration::from_secs(12);
+const SHARE_MEDIA_PUBLISH_ADOPT_GRACE: Duration = Duration::from_secs(8);
+
+/// Spawn a detached cleanup task so a superseded/timed-out publish future that
+/// later resolves with `Ok(track)` never leaves an orphan track on the SFU.
+fn detach_duplicate_publish_cleanup<T, Cleanup, CleanupFut>(
+    handle: tokio::task::JoinHandle<Result<T, RoomConnectionError>>,
+    cleanup: Cleanup,
+) where
+    T: Send + 'static,
+    Cleanup: FnOnce(T) -> CleanupFut + Send + 'static,
+    CleanupFut: Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        if let Ok(Ok(late_track)) = handle.await {
+            cleanup(late_track).await;
+        }
+    });
+}
+
+/// #274: bound `media_publish` so a hung LiveKit AddTrack RPC never wedges
+/// `start_share` (and `share_toggle_lock`) forever, without blindly dropping
+/// an in-flight publish that might still complete on the server:
+/// 1. Run the first publish in a spawned task for up to `budget` (12 s).
+/// 2. If it does not settle in time, keep it alive for up to `adopt_grace`
+///    (8 s). While the room is `Reconnecting`, wait for `Connected` while
+///    still adopting the first publish if it resolves.
+/// 3. Once the room is `Connected`, race the still-in-flight first publish
+///    against one bounded republish attempt. Whichever succeeds first is
+///    adopted; any still-running duplicate gets a detached cleanup task that
+///    unpublishes it if it ever resolves late.
+/// 4. If neither succeeds within `budget + adopt_grace`, detach cleanup for
+///    any still-running task(s) and return `RoomConnectionError::PublishTimedOut`.
+async fn publish_media_bounded_adopt_or_republish<
+    T,
+    Publish,
+    PublishFut,
+    ConnState,
+    Cleanup,
+    CleanupFut,
+>(
+    window_id: u32,
+    mut make_publish: Publish,
+    connection_state: ConnState,
+    cleanup: Cleanup,
+    budget: Duration,
+    adopt_grace: Duration,
+) -> Result<T, RoomConnectionError>
+where
+    T: Send + 'static,
+    Publish: FnMut() -> PublishFut,
+    PublishFut: Future<Output = Result<T, RoomConnectionError>> + Send + 'static,
+    ConnState: Fn() -> livekit::ConnectionState,
+    Cleanup: Fn(T) -> CleanupFut + Clone + Send + 'static,
+    CleanupFut: Future<Output = ()> + Send + 'static,
+{
+    let total_budget = budget + adopt_grace;
+    let mut first = tokio::spawn(make_publish());
+
+    // Phase 1: fast path within `budget`.
+    match tokio::time::timeout(budget, &mut first).await {
+        Ok(Ok(result)) => return result,
+        Ok(Err(join_err)) => {
+            return Err(RoomConnectionError::Connect(
+                livekit::RoomError::Engine(livekit::rtc_engine::EngineError::Internal(
+                    format!("media publish task aborted: {join_err}").into(),
+                )),
+            ));
+        }
+        Err(_) => {
+            log::warn!(
+                "session: start_share(window {window_id}) media publish exceeded {}ms budget; keeping in-flight publish alive for up to {}ms to adopt or republish once (#274)",
+                budget.as_millis(),
+                adopt_grace.as_millis(),
+            );
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + adopt_grace;
+
+    // Phase 2a: if the room is currently reconnecting, wait for Connected while
+    // still adopting `first` if it completes in the meantime.
+    loop {
+        match connection_state() {
+            livekit::ConnectionState::Connected => break,
+            livekit::ConnectionState::Disconnected => {
+                log::warn!(
+                    "session: start_share(window {window_id}) room disconnected during bounded publish adopt grace; detaching cleanup (#274)"
+                );
+                detach_duplicate_publish_cleanup(first, cleanup);
+                return Err(RoomConnectionError::PublishTimedOut(total_budget));
+            }
+            livekit::ConnectionState::Reconnecting => {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    log::warn!(
+                        "session: start_share(window {window_id}) media publish timed out after {}ms while room stayed reconnecting; detaching cleanup (#274)",
+                        total_budget.as_millis(),
+                    );
+                    detach_duplicate_publish_cleanup(first, cleanup);
+                    return Err(RoomConnectionError::PublishTimedOut(total_budget));
+                }
+                let step = remaining.min(SHARE_PUBLISH_RECONNECT_POLL);
+                tokio::select! {
+                    biased;
+                    joined = &mut first => {
+                        return match joined {
+                            Ok(Ok(track)) => {
+                                log::info!(
+                                    "session: start_share(window {window_id}) adopted late in-flight publish while waiting for reconnect (#274)"
+                                );
+                                Ok(track)
+                            }
+                            Ok(Err(err)) => Err(err),
+                            Err(_) => Err(RoomConnectionError::PublishTimedOut(total_budget)),
+                        };
+                    }
+                    _ = tokio::time::sleep(step) => {}
+                }
+            }
+        }
+    }
+
+    // Phase 2b: room is Connected. Before launching a retry, check if the
+    // deadline already elapsed or `first` already resolved.
+    if tokio::time::Instant::now() >= deadline {
+        detach_duplicate_publish_cleanup(first, cleanup);
+        return Err(RoomConnectionError::PublishTimedOut(total_budget));
+    }
+
+    let mut retry = tokio::spawn(make_publish());
+    let mut first_done = false;
+    let mut retry_done = false;
+    let mut last_error: Option<RoomConnectionError> = None;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            if !first_done {
+                detach_duplicate_publish_cleanup(first, cleanup.clone());
+            }
+            if !retry_done {
+                detach_duplicate_publish_cleanup(retry, cleanup);
+            }
+            log::warn!(
+                "session: start_share(window {window_id}) media publish timed out after {}ms (adopt + republish exhausted); detaching cleanup (#274)",
+                total_budget.as_millis(),
+            );
+            return Err(RoomConnectionError::PublishTimedOut(total_budget));
+        }
+
+        tokio::select! {
+            biased;
+            joined = &mut first, if !first_done => {
+                first_done = true;
+                match joined {
+                    Ok(Ok(track)) => {
+                        log::info!(
+                            "session: start_share(window {window_id}) adopted late initial media publish during grace window (#274)"
+                        );
+                        if !retry_done {
+                            detach_duplicate_publish_cleanup(retry, cleanup);
+                        }
+                        return Ok(track);
+                    }
+                    Ok(Err(err)) => {
+                        last_error = Some(err);
+                        if retry_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                    Err(_) => {
+                        if retry_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                }
+            }
+            joined = &mut retry, if !retry_done => {
+                retry_done = true;
+                match joined {
+                    Ok(Ok(track)) => {
+                        log::info!(
+                            "session: start_share(window {window_id}) bounded republish succeeded; detaching late-duplicate cleanup for initial publish (#274)"
+                        );
+                        if !first_done {
+                            detach_duplicate_publish_cleanup(first, cleanup);
+                        }
+                        return Ok(track);
+                    }
+                    Ok(Err(err)) => {
+                        last_error = Some(err);
+                        if first_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                    Err(_) => {
+                        if first_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                }
+            }
+            _ = tokio::time::sleep(remaining) => {}
+        }
+    }
+}
+
 /// Only an engine failure (signal/connection/publication timeout) can be the
 /// reconnect's fault; a bad config or a rejected request is not retried.
 fn is_reconnect_transient_publish_error(error: &RoomConnectionError) -> bool {
@@ -5529,13 +5741,38 @@ async fn start_share_with_capture_source(
                 publish_with_reconnect_retry(
                     window_id,
                     || {
-                        room_connection.publish_window_at_with_recovery_context(
-                            width,
-                            height,
-                            ShareQuality::Full,
-                            Some(window_id),
-                            Some(encoder_wedge_recovery.clone()),
-                            false,
+                        let room_for_publish = room_connection.clone();
+                        let room_for_state = room_connection.clone();
+                        let encoder_wedge_recovery = encoder_wedge_recovery.clone();
+                        publish_media_bounded_adopt_or_republish(
+                            window_id,
+                            move || {
+                                let room_connection = room_for_publish.clone();
+                                let encoder_wedge_recovery = encoder_wedge_recovery.clone();
+                                async move {
+                                    room_connection
+                                        .publish_window_at_with_recovery_context(
+                                            width,
+                                            height,
+                                            ShareQuality::Full,
+                                            Some(window_id),
+                                            Some(encoder_wedge_recovery),
+                                            false,
+                                        )
+                                        .await
+                                }
+                            },
+                            move || room_for_state.room().connection_state(),
+                            move |duplicate| async move {
+                                let _ = unpublish_with_timeout(
+                                    &duplicate,
+                                    window_id,
+                                    "late duplicate after bounded start-share publish",
+                                )
+                                .await;
+                            },
+                            SHARE_MEDIA_PUBLISH_BUDGET,
+                            SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
                         )
                     },
                     || room_connection.room().connection_state(),
@@ -5545,33 +5782,60 @@ async fn start_share_with_capture_source(
             .await
         }
         SharePublishOrigin::PostWakeRestart => {
-            let app_for_recovery = app.clone();
-            let recovery = PostWakeEncoderFallbackRecovery::new(
-                POST_WAKE_SOFTWARE_ENCODER_RETRY_DELAY,
-                move || {
-                    Box::pin(async move {
-                        let state = app_for_recovery.state::<SessionState>();
-                        retry_post_wake_software_encoder_fallback(
-                            state.inner(),
-                            window_id,
-                            started_seq,
-                        )
-                        .await;
-                    })
-                },
-            );
             publish_media_while_metadata_runs(
                 metadata_task,
-                room_connection.publish_window_at_after_wake(
-                    width,
-                    height,
-                    ShareQuality::Full,
+                publish_media_bounded_adopt_or_republish(
                     window_id,
-                    recovery,
-                    Some(
-                        wedge_recovery_for_share(&app, window_id, started_seq, 0)
-                            .with_share_exhaustion_flag(share_exhaustion_reported.clone()),
-                    ),
+                    || {
+                        let room_connection = room_connection.clone();
+                        let app_for_recovery = app.clone();
+                        let app_for_wedge = app.clone();
+                        let share_exhaustion_reported = share_exhaustion_reported.clone();
+                        async move {
+                            let recovery = PostWakeEncoderFallbackRecovery::new(
+                                POST_WAKE_SOFTWARE_ENCODER_RETRY_DELAY,
+                                move || {
+                                    Box::pin(async move {
+                                        let state = app_for_recovery.state::<SessionState>();
+                                        retry_post_wake_software_encoder_fallback(
+                                            state.inner(),
+                                            window_id,
+                                            started_seq,
+                                        )
+                                        .await;
+                                    })
+                                },
+                            );
+                            room_connection.publish_window_at_after_wake(
+                                width,
+                                height,
+                                ShareQuality::Full,
+                                window_id,
+                                recovery,
+                                Some(
+                                    wedge_recovery_for_share(
+                                        &app_for_wedge,
+                                        window_id,
+                                        started_seq,
+                                        0,
+                                    )
+                                    .with_share_exhaustion_flag(share_exhaustion_reported),
+                                ),
+                            )
+                            .await
+                        }
+                    },
+                    || room_connection.room().connection_state(),
+                    move |duplicate| async move {
+                        let _ = unpublish_with_timeout(
+                            &duplicate,
+                            window_id,
+                            "late duplicate after bounded post-wake publish",
+                        )
+                        .await;
+                    },
+                    SHARE_MEDIA_PUBLISH_BUDGET,
+                    SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
                 ),
             )
             .await
@@ -10569,6 +10833,236 @@ mod tests {
                 Err(RoomConnectionError::Connect(livekit::RoomError::Engine(_)))
             ));
             assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    // -- #274: bounded media_publish with adopt-before-republish -----------
+
+    mod bounded_media_publish {
+        use super::super::{
+            publish_media_bounded_adopt_or_republish, RoomConnectionError,
+            SHARE_MEDIA_PUBLISH_ADOPT_GRACE, SHARE_MEDIA_PUBLISH_BUDGET,
+        };
+        use livekit::ConnectionState;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        #[tokio::test(start_paused = true)]
+        async fn fast_publish_returns_within_budget_without_retrying() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            Ok(if n == 0 { "first" } else { "retry" })
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            assert!(cleaned.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn adopts_late_initial_publish_and_cleans_up_slower_duplicate() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Finishes 1s after the 12s budget (at t=13s).
+                                tokio::time::sleep(SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(1))
+                                    .await;
+                                Ok("first")
+                            } else {
+                                // Finishes 3s after retry starts (at t=15s).
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            // Advance past t=15s so the detached cleanup task receives the slower retry.
+            tokio::time::advance(Duration::from_secs(4)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(*cleaned.lock().unwrap(), vec!["retry"]);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn uses_republish_when_initial_hangs_and_cleans_up_late_initial_track() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Resolves way late (at t=30s).
+                                tokio::time::sleep(Duration::from_secs(30)).await;
+                                Ok("first")
+                            } else {
+                                // Retry succeeds promptly (at t=13s).
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "retry");
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            tokio::time::advance(Duration::from_secs(25)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(*cleaned.lock().unwrap(), vec!["first"]);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn waits_for_reconnect_before_republishing_and_adopts_if_initial_finishes() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let started = tokio::time::Instant::now();
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Finishes at t=14s while the room is still Reconnecting.
+                                tokio::time::sleep(SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(2))
+                                    .await;
+                                Ok("first")
+                            } else {
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                move || {
+                    if started.elapsed() < SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(5) {
+                        ConnectionState::Reconnecting
+                    } else {
+                        ConnectionState::Connected
+                    }
+                },
+                |_: &'static str| async {},
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            // Adopted during reconnect wait without even needing a second publish.
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn times_out_cleanly_at_total_budget_and_cleans_up_late_stragglers() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let started = tokio::time::Instant::now();
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                            Ok(if n == 0 { "first" } else { "retry" })
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert!(matches!(
+                result,
+                Err(RoomConnectionError::PublishTimedOut(d))
+                    if d == SHARE_MEDIA_PUBLISH_BUDGET + SHARE_MEDIA_PUBLISH_ADOPT_GRACE
+            ));
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            assert!(
+                started.elapsed() <= SHARE_MEDIA_PUBLISH_BUDGET + SHARE_MEDIA_PUBLISH_ADOPT_GRACE + Duration::from_millis(200)
+            );
+            // Both hung tasks eventually resolve and get unpublished cleanly.
+            tokio::time::advance(Duration::from_secs(65)).await;
+            tokio::task::yield_now().await;
+            let mut got = cleaned.lock().unwrap().clone();
+            got.sort();
+            assert_eq!(got, vec!["first", "retry"]);
         }
     }
 

@@ -242,6 +242,9 @@ impl From<RoomConnectionError> for ShareSessionError {
         match e {
             RoomConnectionError::Connect(err) => Self::RoomConnect(err.to_string()),
             RoomConnectionError::InvalidVideoConfig(msg) => Self::Capture(msg),
+            RoomConnectionError::PublishTimedOut(elapsed) => {
+                Self::RoomConnect(format!("track publication timed out after {elapsed:?}"))
+            }
         }
     }
 }
