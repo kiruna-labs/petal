@@ -1159,17 +1159,17 @@
       "version": "1.1.1"
     },
     {
-      "bom-ref": "@livekit/protocol@1.52.1",
+      "bom-ref": "@livekit/protocol@1.54.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@livekit/protocol/-/protocol-1.52.1.tgz"
+          "url": "https://registry.npmjs.org/@livekit/protocol/-/protocol-1.54.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "5fc0f12a535bce4e8b87ebfadf4fa68dd1474a8b5d005c08cb3c5245252a9760db4f10a79696bb26cbc519ce8d6b799789ec763858748a242d5b03813f4ac860"
+          "content": "c27cc5486a5786090a5a9cc5348bcf92074f877ecbf32fb6a72640137a216435fd674ee978f75a2a262785ba44d23b8d5b2ab1f763bac2760b1fe5bd3e7a283c"
         }
       ],
       "licenses": [
@@ -1180,23 +1180,23 @@
         }
       ],
       "name": "@livekit/protocol",
-      "purl": "pkg:npm/%40livekit/protocol@1.52.1",
+      "purl": "pkg:npm/%40livekit/protocol@1.54.2",
       "scope": "required",
       "type": "library",
-      "version": "1.52.1"
+      "version": "1.54.2"
     },
     {
-      "bom-ref": "@oxc-project/types@0.156.0",
+      "bom-ref": "@oxc-project/types@0.160.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@oxc-project/types/-/types-0.156.0.tgz"
+          "url": "https://registry.npmjs.org/@oxc-project/types/-/types-0.160.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "d43bb2838f1374935dca1101f179f52f7e9b4fd3efe8652d94a8c7c4ecacf3191a17fad0ab75c913e6c0bab48afc0808cf998616c6fbedc9fd3dbdb4f9609273"
+          "content": "830e24f6cc849a77246ce830d80d855354c10dd5fd85fc15f63127fee8a8eb9a60b8fcf05a25d04b738824330486ff66d3ab63f578847ba4680f4600f8b82b78"
         }
       ],
       "licenses": [
@@ -1213,10 +1213,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40oxc-project/types@0.156.0",
+      "purl": "pkg:npm/%40oxc-project/types@0.160.0",
       "scope": "optional",
       "type": "library",
-      "version": "0.156.0"
+      "version": "0.160.0"
     },
     {
       "bom-ref": "@polka/url@1.0.0-next.29",
@@ -1252,17 +1252,17 @@
       "version": "1.0.0-next.29"
     },
     {
-      "bom-ref": "@rolldown/binding-android-arm-eabi@1.2.16",
+      "bom-ref": "@rolldown/binding-android-arm-eabi@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "89adc3c00b343ac3064bbf880a89e9b528b293da445e43b1fc06c9da7fe5006c47dd091642eb35b7c77b827013dfc142536b10bbc9546de47a022645bf827168"
+          "content": "c425bc0a42ffb9a971fd26d8a9e1bd88af3b949099183434b2813e91a39127405dfa91c02f2138a8aec14ad9840326162c4cd9dff6e2488a40ebfec60c5bf322"
         }
       ],
       "licenses": [
@@ -1279,23 +1279,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-android-arm-eabi@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-android-arm-eabi@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-android-arm64@1.2.16",
+      "bom-ref": "@rolldown/binding-android-arm64@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-android-arm64/-/binding-android-arm64-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-android-arm64/-/binding-android-arm64-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "931e70062301e84ed312fa65d81f608cb534d38064bc49b60ebf78d41163c7f4a89ed3f04b336e41422854ac471e84a3a4521f1cc99c82ec8b3adca7d2139b46"
+          "content": "e6589f20ef9bfe9adc33db31fdb90f378c3a5044e811f437823871d3ed277ae2fe76462c908efdd827c0ab4dd3e758dcf0915c6985ecda18b797c463887fd559"
         }
       ],
       "licenses": [
@@ -1312,23 +1312,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-android-arm64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-android-arm64@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-darwin-arm64@1.2.16",
+      "bom-ref": "@rolldown/binding-darwin-arm64@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "aac959ad79ca254e1c5298e8026b40a3f29033d7b62113259a98a0e99a708fef0a5b15bcbfe9e401ff76d7a06c7a4f65382d63be0db20a3ca0085a367fcde6b1"
+          "content": "4428314c8e00250c61545fff048dc89903ac5d31eb178120f9ff7d8c1cbc5a8113036912106171a67ad5996d25790abfd9a051e11e400ba72c9b2deb73ae9edd"
         }
       ],
       "licenses": [
@@ -1345,23 +1345,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-darwin-arm64@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-darwin-x64@1.2.16",
+      "bom-ref": "@rolldown/binding-darwin-x64@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "15d17ecb8f0d0f5dde0323369909fef3992f02a365bd15913b2dab860038eb75ffd06bf8bc6b5acd9b5f685d664412ec718bed3a58784272e3396885cd7ebd39"
+          "content": "ccd3c95553d4683123f8bd25226a0adeb16fd9bf99e603628c8e835aefdf703dffd537e645729bf59cb16d237ed8086572daa36cdcd4bc2b0c6be10186710ce1"
         }
       ],
       "licenses": [
@@ -1378,23 +1378,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-darwin-x64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-darwin-x64@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-freebsd-x64@1.2.16",
+      "bom-ref": "@rolldown/binding-freebsd-x64@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-freebsd-x64/-/binding-freebsd-x64-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-freebsd-x64/-/binding-freebsd-x64-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "75d8ea14ce5ef790202db50fb4a212ed5d4a4d5940d11520095af99a7fbf20486c772de9afe56e8ff1d9ee794c376172c48c1492d387d4b10f2105ced6ff72d5"
+          "content": "ba93fa83b648472e5bcb544343f12984721d279c4ad1e503eec5207d9156278f6ce1775b62c22f22500fb6b1696b247bd0785ff49db695be0f9bcffd161ad99a"
         }
       ],
       "licenses": [
@@ -1411,23 +1411,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-freebsd-x64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-freebsd-x64@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-arm-gnueabihf@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-arm-gnueabihf@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm-gnueabihf/-/binding-linux-arm-gnueabihf-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm-gnueabihf/-/binding-linux-arm-gnueabihf-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b4774a59b16414123af3b8a29b72c8c88bf22fb8fae95bd06240cfb2ce52b67feac84dad5a4475603d1d5e65cf14a2aa4ffa39644255b1a46c592da6790c0638"
+          "content": "4805f90b9fa9a0c2c2c6ef1d90f17a879cacb78d2b933b3ef58ddc6cf9f63854b27661e3004a6bac68bae331a09d8c8f21565f746505a89d9f25b7db9c723e98"
         }
       ],
       "licenses": [
@@ -1444,23 +1444,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-arm-gnueabihf@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-arm-gnueabihf@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-arm64-gnu@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-arm64-gnu@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "14988b1806e53c132504475b3aac3a916e907170d601ffe826eee062cf59259c2683e2beff38c52f13d3218f62cc9533c73736e051ef9ac7b203422f252975ef"
+          "content": "9f01ea7654594ba19605e7f7746e7fa4c63a44d4c10548e3eecd036be9bac6c1697bb8f1e880b8e922d9702bbc7f8e8939f0a8bd99b09ebcf9d44cc613eec5cb"
         }
       ],
       "licenses": [
@@ -1477,23 +1477,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-arm64-musl@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-arm64-musl@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-musl/-/binding-linux-arm64-musl-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-musl/-/binding-linux-arm64-musl-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "86b2696e532cad0e7c53dbde5a96d7ce4855e734adba776ce8758ba6baaad6a6aebe006bd44e8ffb6e242e3ea548b23dbe3467fd16298e9ae190740f2865a936"
+          "content": "1abefc5f6babfc080b0a49998077df93f15eac85fc4b9cdbfde208e1b09cbc9a3400dcde5e14d285a85d35ba6763a6e98accc802021f8ae292f738b3896b1a9b"
         }
       ],
       "licenses": [
@@ -1510,23 +1510,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-arm64-musl@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-arm64-musl@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-ppc64-gnu@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-ppc64-gnu@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-ppc64-gnu/-/binding-linux-ppc64-gnu-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-ppc64-gnu/-/binding-linux-ppc64-gnu-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "a8977f742ea3e82c0b1bdfecfd13f69dbd51674188823ec8a23ef1fd261add1ce356b973ae61f47e120ea5fbea403788b1d3f49688be90768c849cd8d4f04868"
+          "content": "a3d59c9fc9d6aec41ab1a05160ce1dfff17086506c4c961690f565865b7a170ce9c04a28bd8e08a294598e4e45ab7fa7b51b920ce4498c5fe703cb05785daaeb"
         }
       ],
       "licenses": [
@@ -1543,23 +1543,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-ppc64-gnu@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-ppc64-gnu@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-s390x-gnu@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-s390x-gnu@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-s390x-gnu/-/binding-linux-s390x-gnu-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-s390x-gnu/-/binding-linux-s390x-gnu-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "571ed7839b9426e35cba326323bd0e202687d04623f3406d38b65348deee39883c40e2e5c8a9da1b4216ec59ff27422926c68ace60ca321390bf524133d9bdbe"
+          "content": "5035aee23915731da48812a6dc473fff895509b7935a3f20989f52c8b58274b5ad4e5caaedf41579557fd789d7bd1b522c4aef276fb203f531e6d692df5635ed"
         }
       ],
       "licenses": [
@@ -1576,23 +1576,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-s390x-gnu@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-s390x-gnu@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-x64-gnu@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-x64-gnu@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "4cd2a1804dee253b13cdab5449262dd0a828f8e6b6b929528f3e2bd5a10879aec75fa50b0729b87c09585211b58baa6335fda78df09401f2b0afa0b713d5e0d7"
+          "content": "5bd986b536b4c387d687c44b30d3f268486172ea947ced3b4382356c17383c330d83b8104b0d323d0350dc3d2ac1b917c316f22f862b23373c9fa935bee144c5"
         }
       ],
       "licenses": [
@@ -1609,23 +1609,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-linux-x64-musl@1.2.16",
+      "bom-ref": "@rolldown/binding-linux-x64-musl@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "edc8577698d767ca86d3e988c4408dddc4fd92f859dffa1984c5fa3e9f3be8fec20eb232f2726cc2f6ba32adf9ec947b7985dfbac93067131e5754b3a19747ac"
+          "content": "f01fa87f2419eff6829a4aa7c8ca273ebe7328ba8c54d73385118536d748b88b62c0d9fc8905896b032ad84e7cafb6f10f55c46ed451b142d8fde096c19434d5"
         }
       ],
       "licenses": [
@@ -1642,23 +1642,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-openharmony-arm64@1.2.16",
+      "bom-ref": "@rolldown/binding-openharmony-arm64@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-openharmony-arm64/-/binding-openharmony-arm64-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-openharmony-arm64/-/binding-openharmony-arm64-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "2b08edfbbb8d4c92b9fcc0e41961953b62903e78fcc8057be5d3297f0c8766b2525d61eb9e2381d1a5045a55587f71f584ea852c84ad2dd339417aba6e72a639"
+          "content": "4e50f415265a0bba360783427bd579375d6e8139e1cd333d92c8f8b2044bbeb2a8b03ce3124be5b135f77a1930e1994fbfc0000e2999653bc91846b5ea97d7ba"
         }
       ],
       "licenses": [
@@ -1675,23 +1675,56 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-openharmony-arm64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-openharmony-arm64@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-win32-arm64-msvc@1.2.16",
+      "bom-ref": "@rolldown/binding-wasm32-wasi@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-wasm32-wasi/-/binding-wasm32-wasi-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "fcb1fa59f8c34575c9cffa79c65e13994fa3a5c9f07316ca110056fc6644d091df3749462324edb14106690feafc68a4906276c8b29eea9c26ec09c458ef2977"
+          "content": "8f03bc3f7a39df2828edbe74eb507b05e689d411afdc1299ea3ae815dc3fd35a96af2ed9faa341943bee9736d395ee6cfc0d0573515182c4f1ae47bd0efb126c"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "@rolldown/binding-wasm32-wasi",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:npm/%40rolldown/binding-wasm32-wasi@1.3.4",
+      "scope": "optional",
+      "type": "library",
+      "version": "1.3.4"
+    },
+    {
+      "bom-ref": "@rolldown/binding-win32-arm64-msvc@1.3.4",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@rolldown/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-1.3.4.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "f1a74632b36daddce2d960f5a338586a9111e7d803f10fc357a4822899721b61ea50b3dd790501bcc6b7de54ec88463022a4d951a214d8c9af3e9e5fd706ed5c"
         }
       ],
       "licenses": [
@@ -1708,23 +1741,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
-      "bom-ref": "@rolldown/binding-win32-x64-msvc@1.2.16",
+      "bom-ref": "@rolldown/binding-win32-x64-msvc@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "d65bf52af5f467cef5cdf93bbf0f9d9d730c9c73720f0333586f0abf71f10d730e873097e121dcec72b7d7d7c89cfd22fb4a7d0fc6eb91fccbee924e68697eb7"
+          "content": "ac8323b4449d5c9088a0e8944eba10d58d6b8d50d992e515454c6cdc03d7daf36fd7be43ed30d6bf37442e2221cc6abd71435415ab7e728f8f4e63c73ea49112"
         }
       ],
       "licenses": [
@@ -1741,10 +1774,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
       "bom-ref": "@rolldown/pluginutils@1.0.1",
@@ -1879,17 +1912,17 @@
       "version": "4.0.1"
     },
     {
-      "bom-ref": "@sveltejs/kit@3.1.1",
+      "bom-ref": "@sveltejs/kit@3.5.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@sveltejs/kit/-/kit-3.1.1.tgz"
+          "url": "https://registry.npmjs.org/@sveltejs/kit/-/kit-3.5.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "06210cbde9185c4f46bbf621589ff22745832c7d4f5ff7668ee01e169e6baed76681dce48edec3be29a548ffbf538b60a68b25ee9904db496e1e972773a06047"
+          "content": "bd80a238875b04fe95e94a3783fe4f96ac3c9b80c8f5411ecd3c29476c5aa4381b13c312f9a8fb04e5f3c0bdcdc1f2f1f007df89c0b1a74a9bd5a2b2afc81a37"
         }
       ],
       "licenses": [
@@ -1906,10 +1939,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40sveltejs/kit@3.1.1",
+      "purl": "pkg:npm/%40sveltejs/kit@3.5.0",
       "scope": "optional",
       "type": "library",
-      "version": "3.1.1"
+      "version": "3.5.0"
     },
     {
       "bom-ref": "magic-string@1.4.3",
@@ -1978,17 +2011,17 @@
       "version": "0.2.3"
     },
     {
-      "bom-ref": "@sveltejs/vite-plugin-svelte@7.3.1",
+      "bom-ref": "@sveltejs/vite-plugin-svelte@7.3.3",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@sveltejs/vite-plugin-svelte/-/vite-plugin-svelte-7.3.1.tgz"
+          "url": "https://registry.npmjs.org/@sveltejs/vite-plugin-svelte/-/vite-plugin-svelte-7.3.3.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "64fb0b37c0757bf127f80939b3857bb2b1434f9df6a12d2a89e2ec430bbadcd18ab12fa2023a0ed89b3506872194796095c53e3eded600edc2e447bee1fea054"
+          "content": "0d195b74047824f0728b3fbd3085024b5d35331e712c7440763f39a9cd1026eaf08ec692fb4c2dfa9c833ea8bb88df79ee6a3e2ea56a80a78dfc5f62bfbbea79"
         }
       ],
       "licenses": [
@@ -2005,56 +2038,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40sveltejs/vite-plugin-svelte@7.3.1",
+      "purl": "pkg:npm/%40sveltejs/vite-plugin-svelte@7.3.3",
       "scope": "optional",
       "type": "library",
-      "version": "7.3.1"
+      "version": "7.3.3"
     },
     {
-      "bom-ref": "magic-string@1.2.3",
+      "bom-ref": "@tauri-apps/api@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/magic-string/-/magic-string-1.2.3.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/api/-/api-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "0696f45b64db2ca399eef2673949d5446ab758bda9f88495dbd33a8583cbd40142a72299a5daf9cad897a13492c5156183c616edfeb9fba81b1bc586e8f09afe"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "name": "magic-string",
-      "properties": [
-        {
-          "name": "cdx:npm:package:development",
-          "value": "true"
-        }
-      ],
-      "purl": "pkg:npm/magic-string@1.2.3",
-      "scope": "optional",
-      "type": "library",
-      "version": "1.2.3"
-    },
-    {
-      "bom-ref": "@tauri-apps/api@2.12.4",
-      "externalReferences": [
-        {
-          "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/api/-/api-2.12.4.tgz"
-        }
-      ],
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "a5599f8acfb8cd3f07d10869df13d9c7d26eee4a73bc0eabaff3d224fcaec1fbee71343cb15b7ad4d614f4a3242bbd3750595869d1668ca0381e1c9b3ad37482"
+          "content": "3b4b8ba4e65c1716c732d912bfcb04e96353ba852ee29387b4a427d11e863c014d25a3a06856be2eb4777a6c358d1580f5e6d50bc3d9512dd0da9f3cd7214dac"
         }
       ],
       "licenses": [
@@ -2063,23 +2063,23 @@
         }
       ],
       "name": "@tauri-apps/api",
-      "purl": "pkg:npm/%40tauri-apps/api@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/api@2.13.0",
       "scope": "required",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli@2.12.4",
+      "bom-ref": "@tauri-apps/cli@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "248f5b1dfb9d4912629063ab8db5c49ba463cf3be62ae2dcf898b1075344f21373424365082202de94c44b7bb2a6447d9711ebb1bc737274b0848d88c4142987"
+          "content": "3613d4536e019cf7e87e17cf94f08914f1d51bdb15abb07857dcc60915c51215c578d9cbb63c271d20e8891dc85e8254ba6b0a77fabab0d2ec32bfebafcf0605"
         }
       ],
       "licenses": [
@@ -2094,23 +2094,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-darwin-arm64@2.12.4",
+      "bom-ref": "@tauri-apps/cli-darwin-arm64@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-darwin-arm64/-/cli-darwin-arm64-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-darwin-arm64/-/cli-darwin-arm64-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3b1a8a49c90892827abd7d808e27c82694dab050b41db768a3b8048829808dab8004edd4f26d8c46c2d67be413881c03c75988aef800fabbc8eedbc39db9c756"
+          "content": "c6a586ec4d63e8711c53464c5c8c4d3f932ab51dcb29fbdbfba887e5bbc6e9edd08296843f54b2cff8f57e75fb339e516aa8ba46ce052464c796c1bc0bae4cb6"
         }
       ],
       "licenses": [
@@ -2125,23 +2125,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-darwin-arm64@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-darwin-arm64@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-darwin-x64@2.12.4",
+      "bom-ref": "@tauri-apps/cli-darwin-x64@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-darwin-x64/-/cli-darwin-x64-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-darwin-x64/-/cli-darwin-x64-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "7f3efaffbef030c24e69a50dea7dc2c9b446d0ffcc4c48e3a9893cd6618fca18bd9ba51ee53f8b5819c93ff0243e8a0d6ad04f236bedba51aaa26c8c278e2509"
+          "content": "2f858412a11ced61f72850a76e94949e53ee77942cfc243e8b551268ebe1c13cb73cedc9a5e5b5b13281ed62941bd41e1a47bbb44d4a2fc96255df3fde5a6a82"
         }
       ],
       "licenses": [
@@ -2156,23 +2156,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-darwin-x64@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-darwin-x64@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-arm-gnueabihf@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-arm-gnueabihf@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm-gnueabihf/-/cli-linux-arm-gnueabihf-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm-gnueabihf/-/cli-linux-arm-gnueabihf-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "2b4c3c0687fa2edf1028b018851cb4cb2dfa647e6203fdf956e48ebe7c728ef09467e03724ab144e500bbe21ffb15800962b1a3f3ce6789487f173a7e10d8704"
+          "content": "4918e8ccdeb8a1082cd48f04accb0da932a69524b2010f7254ced7fb41549194348acab1e36a8ecc9d361e42a1a041bffae719d791e3b0bf8b11ed28a058f156"
         }
       ],
       "licenses": [
@@ -2187,23 +2187,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm-gnueabihf@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm-gnueabihf@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-arm64-gnu@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-arm64-gnu@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm64-gnu/-/cli-linux-arm64-gnu-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm64-gnu/-/cli-linux-arm64-gnu-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "8f9ace9e39915305ab9b5a28b1fd330589780fe7eac9d81444e14293486f299c6f6d34fc48e1117acd1007bac157f5d6372fa433aa422b36f7a129b6b11825ce"
+          "content": "6595a21dccabb4b082a1475f3815566b32b00ed73f734f415ebc7389770bda55129d404e5a9cddf513a8d04ccd0c60c910507c4b87101f1fb0446e862f633214"
         }
       ],
       "licenses": [
@@ -2218,23 +2218,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm64-gnu@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm64-gnu@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-arm64-musl@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-arm64-musl@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "68eb9edc5cba25befea1671f01552c5477de4f26d20add82668534e9a3b88efe1dd8ab3f2a76933f03002b708b11db863af04b63595b041ac8ca89aa2cb1f94a"
+          "content": "d16f46801175e7958f6dc5676091f10f15570ccfe0612cb018a7c664842b30c2efd3702a78c71cfa6c73e3f359053e453b7ea31cfc61cbc54d8b2d3293ea9fcd"
         }
       ],
       "licenses": [
@@ -2249,23 +2249,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm64-musl@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-arm64-musl@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-riscv64-gnu@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-riscv64-gnu@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-riscv64-gnu/-/cli-linux-riscv64-gnu-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-riscv64-gnu/-/cli-linux-riscv64-gnu-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "171e864a163f46f493fade8b3254c703077aebed6d11a0001ab9d4edccac55f6a244fd412a7839565eab5663baad22ce0354a9d5d4733583387f43964066fba8"
+          "content": "d642823a1efaf08228aa0138a3b839ce18b94a76f3a96f29f364663dc83ccc560b6f5efe2cdc2f333a497b1516a883365364246d3f2b1f4c1f72389a47aad30c"
         }
       ],
       "licenses": [
@@ -2280,23 +2280,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-riscv64-gnu@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-riscv64-gnu@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-x64-gnu@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-x64-gnu@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-x64-gnu/-/cli-linux-x64-gnu-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-x64-gnu/-/cli-linux-x64-gnu-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b4dcd949aefd6759d1a47c44a50dfc96c005a4a945958be85f38d357e951467ff349fdf0add502df09cb72ad9711a75c84fbb8b6d2b4ce2be1633afe5c60f5f5"
+          "content": "462abeeb86cf1801682e3827a9cb251486f44628e79b9a028cb097eb16444d60a534f3000e61df942c8dc0b3bb5cedecf7b52fe995f6c939e9c142c0c88234f0"
         }
       ],
       "licenses": [
@@ -2311,23 +2311,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-x64-gnu@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-x64-gnu@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-linux-x64-musl@2.12.4",
+      "bom-ref": "@tauri-apps/cli-linux-x64-musl@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-x64-musl/-/cli-linux-x64-musl-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-linux-x64-musl/-/cli-linux-x64-musl-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "8e6675a6bd3112a521b84bac5adb7d62df8617a9429c61d49882fe288927a5b8cafd7436aa48430616b12bf24c1ccd80f1d01a7155c2c57264d845e9c214147c"
+          "content": "c5b916dbbaa9f7e62b535a4b79b109cb7d348c7f4db5458400ca4cb02612dca899d348eff6e8b7a76e985883614e0a3e623e770834caf41ed139588228096ea9"
         }
       ],
       "licenses": [
@@ -2342,23 +2342,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-linux-x64-musl@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-linux-x64-musl@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-win32-arm64-msvc@2.12.4",
+      "bom-ref": "@tauri-apps/cli-win32-arm64-msvc@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-arm64-msvc/-/cli-win32-arm64-msvc-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-arm64-msvc/-/cli-win32-arm64-msvc-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "7c6a3ca6010767175262067f27df26d6eb09ecd1ca98a6eaee4eae4f4c75ae93aae81836615cf3a5a01b95693bd747f92c76012482f9408152e48ac3fb88264e"
+          "content": "8238d4f136075cf7a7990be676f258c065f528d1c11bfddd5ef889bc1b97d92d61578b8e14cba54d55a73ca3e7dcdfc781f0a7d29e7eec7ccf28aa1b74d01f4a"
         }
       ],
       "licenses": [
@@ -2373,23 +2373,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-win32-arm64-msvc@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-win32-arm64-msvc@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-win32-ia32-msvc@2.12.4",
+      "bom-ref": "@tauri-apps/cli-win32-ia32-msvc@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-ia32-msvc/-/cli-win32-ia32-msvc-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-ia32-msvc/-/cli-win32-ia32-msvc-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "7b397cb1021c8d8b327b74d49d31f955c5a65b371c6404a5426ee1959b74758ca3d570f4aa9556e3bbb6c5856b20aba2d05f2e42fffb406662c5d5a20a506c6e"
+          "content": "f4b9faedd4aeb8869524085dbce9c93ad0fd810c5e1c2be143a39c6e4c5a334119bb511dd59ab1226a72541a2fe9cec025fce9a2594ef778bb657246b2760cb5"
         }
       ],
       "licenses": [
@@ -2404,23 +2404,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-win32-ia32-msvc@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-win32-ia32-msvc@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
-      "bom-ref": "@tauri-apps/cli-win32-x64-msvc@2.12.4",
+      "bom-ref": "@tauri-apps/cli-win32-x64-msvc@2.13.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-x64-msvc/-/cli-win32-x64-msvc-2.12.4.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/cli-win32-x64-msvc/-/cli-win32-x64-msvc-2.13.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "0c9843782aa32c334c598172ed94bc71f7801d7d912b445b40c2e20376cc5559174432783416221eb886aac521b2bf621b8d5a4dbf9d2469053e63f0d605b057"
+          "content": "20f70844c8f30178184c7fab431150170ac7bb8ff7b71200d8e34d990a565021d7420ba46b3acf609aca68c2528c387cdf2b1bbac8ec435e99f3daa1b7114d24"
         }
       ],
       "licenses": [
@@ -2435,10 +2435,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/%40tauri-apps/cli-win32-x64-msvc@2.12.4",
+      "purl": "pkg:npm/%40tauri-apps/cli-win32-x64-msvc@2.13.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.12.4"
+      "version": "2.13.0"
     },
     {
       "bom-ref": "@tauri-apps/plugin-clipboard-manager@2.5.0",
@@ -2466,17 +2466,17 @@
       "version": "2.5.0"
     },
     {
-      "bom-ref": "@tauri-apps/plugin-opener@2.7.2",
+      "bom-ref": "@tauri-apps/plugin-opener@2.7.3",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/@tauri-apps/plugin-opener/-/plugin-opener-2.7.2.tgz"
+          "url": "https://registry.npmjs.org/@tauri-apps/plugin-opener/-/plugin-opener-2.7.3.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "2f2c9b3f5552cd331089a15872c6c0b1ee3b2a98af9725dd2d9310cc62c49e481069c1844a7a6301f16843a879b2a5a001d6431fdb336233f31cca6fd12cfe4d"
+          "content": "366fafeef2c1083cd8671ae6089869320b4fb0fb0ab799b232ced2314fda0633ce980148d51ac77e1333eede4a9718cc3b345c7a5c8dab5fe3d29982f5298154"
         }
       ],
       "licenses": [
@@ -2485,10 +2485,10 @@
         }
       ],
       "name": "@tauri-apps/plugin-opener",
-      "purl": "pkg:npm/%40tauri-apps/plugin-opener@2.7.2",
+      "purl": "pkg:npm/%40tauri-apps/plugin-opener@2.7.3",
       "scope": "required",
       "type": "library",
-      "version": "2.7.2"
+      "version": "2.7.3"
     },
     {
       "bom-ref": "@tauri-apps/plugin-process@2.4.0",
@@ -2599,6 +2599,33 @@
       "scope": "optional",
       "type": "library",
       "version": "1.0.9"
+    },
+    {
+      "bom-ref": "@types/sdp-transform@2.15.0",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@types/sdp-transform/-/sdp-transform-2.15.0.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "8a420517411a62dff65deb4861855e323e92079da855715ab095170f35878333494b97a9d8f6ecbbb7fc7f765af9d1227bc1d0b6ddd9afd987601a564f45e0c5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "@types/sdp-transform",
+      "purl": "pkg:npm/%40types/sdp-transform@2.15.0",
+      "scope": "required",
+      "type": "library",
+      "version": "2.15.0"
     },
     {
       "bom-ref": "@userdispatch/sdk@1.0.1",
@@ -2819,39 +2846,6 @@
       "version": "2.0.1"
     },
     {
-      "bom-ref": "deepmerge@4.3.1",
-      "externalReferences": [
-        {
-          "type": "distribution",
-          "url": "https://registry.npmjs.org/deepmerge/-/deepmerge-4.3.1.tgz"
-        }
-      ],
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "dec52a6cc11cefb5eaa5d34eec547246883e796de987e19809b8feacafae63244cbb0b15cb4acc895b4f9fe40994a16f58fff53d8a5aa6a627d0c7b6927167f8"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "name": "deepmerge",
-      "properties": [
-        {
-          "name": "cdx:npm:package:development",
-          "value": "true"
-        }
-      ],
-      "purl": "pkg:npm/deepmerge@4.3.1",
-      "scope": "optional",
-      "type": "library",
-      "version": "4.3.1"
-    },
-    {
       "bom-ref": "detect-libc@2.1.2",
       "externalReferences": [
         {
@@ -2885,17 +2879,17 @@
       "version": "2.1.2"
     },
     {
-      "bom-ref": "devalue@5.9.4",
+      "bom-ref": "devalue@6.0.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/devalue/-/devalue-5.9.4.tgz"
+          "url": "https://registry.npmjs.org/devalue/-/devalue-6.0.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b0f013e29ced6eeeb9f3afe1ae13a730a4b5ec826bbe0d769978923d24b75b9a8378dd911a0bd9d1d8990a6df57416e77af7d59ae8cd3b720cdb0ad2e18d9186"
+          "content": "f0bddde4768ab7aff09d6291b70989bbbaab2cce988866fa9b192d2057e08d0cd0cc8011e6f0197478a866fff6e763e9e1237fc6ee3ba317bb465c286735934c"
         }
       ],
       "licenses": [
@@ -2912,10 +2906,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/devalue@5.9.4",
+      "purl": "pkg:npm/devalue@6.0.4",
       "scope": "optional",
       "type": "library",
-      "version": "5.9.4"
+      "version": "6.0.4"
     },
     {
       "bom-ref": "esbuild@0.28.2",
@@ -2984,17 +2978,17 @@
       "version": "1.2.2"
     },
     {
-      "bom-ref": "esrap@2.3.13",
+      "bom-ref": "esrap@2.4.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/esrap/-/esrap-2.3.13.tgz"
+          "url": "https://registry.npmjs.org/esrap/-/esrap-2.4.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "0dcf1a318d2da893483776a1b5c7049bf51699ad3932dfcdecd04675332d2756d1e52c9cb4d10555a3947e69335577ba3ec93c30f7e28aa51a7d722831b582b1"
+          "content": "5a9559b169d285e1c1cbe7c6aceff476ec276dee8e0d91f543205b8eea6b7920891a88da05646772babe1d578827c78742313048983d842e323c9c8d54eae9aa"
         }
       ],
       "licenses": [
@@ -3011,10 +3005,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/esrap@2.3.13",
+      "purl": "pkg:npm/esrap@2.4.2",
       "scope": "optional",
       "type": "library",
-      "version": "2.3.13"
+      "version": "2.4.2"
     },
     {
       "bom-ref": "events@3.3.0",
@@ -3566,17 +3560,17 @@
       "version": "1.33.0"
     },
     {
-      "bom-ref": "livekit-client@2.23.0",
+      "bom-ref": "livekit-client@2.26.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/livekit-client/-/livekit-client-2.23.0.tgz"
+          "url": "https://registry.npmjs.org/livekit-client/-/livekit-client-2.26.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "8fd2a0f3a9c98c18cd1540feba4a768f030219ad24f980f9814fff47300cf99637a5b1badf5402b5eedf423c2a58c9ad07384324bf67298b8e2ccbfff486c0c6"
+          "content": "49f63c67f721ce89e99e0d5fc91c6bcc13b025778e31fd9e0dd95a4ef29af019bc137e5cf213c4cc30914f662252a42bd655973c5896de7593961ad6581d938d"
         }
       ],
       "licenses": [
@@ -3587,10 +3581,10 @@
         }
       ],
       "name": "livekit-client",
-      "purl": "pkg:npm/livekit-client@2.23.0",
+      "purl": "pkg:npm/livekit-client@2.26.2",
       "scope": "required",
       "type": "library",
-      "version": "2.23.0"
+      "version": "2.26.2"
     },
     {
       "bom-ref": "locate-character@3.0.0",
@@ -3812,17 +3806,50 @@
       "version": "3.3.20"
     },
     {
-      "bom-ref": "obug@2.1.4",
+      "bom-ref": "napi-windows-process-start-time@0.1.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/obug/-/obug-2.1.4.tgz"
+          "url": "https://registry.npmjs.org/napi-windows-process-start-time/-/napi-windows-process-start-time-0.1.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "e1af8eb18bfd524b4e24a13e9750383ae7c381d445f4f89f5a3fad2671d4468fcff963b1a46e06cd414bf6a09a96659ab9aa3aa20886f90be70a8bf03e8c8058"
+          "content": "cc7c61ccab0816edde95c877785c3af5611419cefd0c585b7379c3fd610ecd62ffa4514b6515b5dc41e7b8ed1cfb46239dc139b82692f48087c4e05791beaf3f"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "napi-windows-process-start-time",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:npm/napi-windows-process-start-time@0.1.0",
+      "scope": "optional",
+      "type": "library",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "obug@3.0.0",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/obug/-/obug-3.0.0.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "e6fbc1e7e5bb78fbfea77baac62f91716d570332d6d3f871b77ff85f82dce2a1ee7733a1981881c0e63a0d1a1be169da9c0106bcd70b8c5f8a34eb9fad4a0443"
         }
       ],
       "licenses": [
@@ -3839,10 +3866,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/obug@2.1.4",
+      "purl": "pkg:npm/obug@3.0.0",
       "scope": "optional",
       "type": "library",
-      "version": "2.1.4"
+      "version": "3.0.0"
     },
     {
       "bom-ref": "picocolors@1.1.1",
@@ -3911,17 +3938,17 @@
       "version": "4.0.7"
     },
     {
-      "bom-ref": "playwright@1.65.0",
+      "bom-ref": "playwright@1.65.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/playwright/-/playwright-1.65.0.tgz"
+          "url": "https://registry.npmjs.org/playwright/-/playwright-1.65.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "17700c59c478e2a301b7892afba29bea65fb6e3197b2192d28538f50b77bade103e992567af8db351ab2b0feeaf8001313d91d3c464189b7b1d4162cbe956878"
+          "content": "05f83d95f527aa49c5ce35abbf3d8631c925eb9e93598c031e247e4fc3102b557e4a9d43f8e0eec6972c9cc437d41607f8b0622acea45d13089deb2a3bc178d7"
         }
       ],
       "licenses": [
@@ -3938,23 +3965,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/playwright@1.65.0",
+      "purl": "pkg:npm/playwright@1.65.2",
       "scope": "optional",
       "type": "library",
-      "version": "1.65.0"
+      "version": "1.65.2"
     },
     {
-      "bom-ref": "playwright-core@1.65.0",
+      "bom-ref": "playwright-core@1.65.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.0.tgz"
+          "url": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "bcd48a807e98aad37b71d4ff2f7df8ce8d1af98c24ae989ccab1c995658f226fd0f8d9f64962278a5d35a13d266eef7a5381a0a11b426100fd0b3250823bbe94"
+          "content": "687bbd178e8cc7985af62881f952d931452d7b1dcf070e1a9bd307a6d734217689873fbee985ec1fde9e1324e1c02c0c90852207c4dd65cc17aa76f7c4a0f398"
         }
       ],
       "licenses": [
@@ -3971,23 +3998,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/playwright-core@1.65.0",
+      "purl": "pkg:npm/playwright-core@1.65.2",
       "scope": "optional",
       "type": "library",
-      "version": "1.65.0"
+      "version": "1.65.2"
     },
     {
-      "bom-ref": "postcss@8.5.32",
+      "bom-ref": "postcss@8.5.34",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/postcss/-/postcss-8.5.32.tgz"
+          "url": "https://registry.npmjs.org/postcss/-/postcss-8.5.34.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "2c994a08201414a3ae6718a951d630d4dcc821312c3dc832386f4b92f449bee2a3fdb4736ee458d00457bcbd29586a6c66f9fc8e4bbe2cc7a9d9e534b1e1e9f2"
+          "content": "3f54338f45d766331d6bbe02eea8959c11bdd1428d6f235400e7904415bc5fadd1b08315e7b81ebd1aa39e410b770b59fd2dbfb90164b09866c2e37cc5284b3f"
         }
       ],
       "licenses": [
@@ -4004,10 +4031,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/postcss@8.5.32",
+      "purl": "pkg:npm/postcss@8.5.34",
       "scope": "optional",
       "type": "library",
-      "version": "8.5.32"
+      "version": "8.5.34"
     },
     {
       "bom-ref": "readdirp@4.1.2",
@@ -4043,17 +4070,17 @@
       "version": "4.1.2"
     },
     {
-      "bom-ref": "rolldown@1.2.16",
+      "bom-ref": "rolldown@1.3.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.2.16.tgz"
+          "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.3.4.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "6d6be532914a8937c329f9caec50b630f80f79609ffcaa70b2ae3d029756f8541a0596fa3ba759e0c00f6cf523a7b85842bc3f4686ea0b39fae0146b41e7061f"
+          "content": "a76aeae1b7c1985d0ceb2691f3e03cf5f6e4050ca7648d9fc545b81b4edeabd92972d024a68eeae416785f8328e1767b1c744ebb7ddc5fd3dea2950537abbed9"
         }
       ],
       "licenses": [
@@ -4070,10 +4097,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/rolldown@1.2.16",
+      "purl": "pkg:npm/rolldown@1.3.4",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.16"
+      "version": "1.3.4"
     },
     {
       "bom-ref": "rxjs@7.8.2",
@@ -4223,17 +4250,17 @@
       "version": "3.0.2"
     },
     {
-      "bom-ref": "source-map-js@1.2.2",
+      "bom-ref": "source-map-js@1.3.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.2.tgz"
+          "url": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "2868fff18e37c77e5a6550edb7e27898ad61a0b18750b3187d290e0c93508cd0c2de85b53ea3e8c4cc28d292d4b1633f5041b338dfcdc5e1f2c047cd5cd3f757"
+          "content": "a5d5157c859c2b490280af37d626ea9190dc2fb23dce58e33aed134059c0f9f890eb2d4262a601ed19133871cee39146320e4ffccbe4ffee13a10ee001800be5"
         }
       ],
       "licenses": [
@@ -4250,23 +4277,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/source-map-js@1.2.2",
+      "purl": "pkg:npm/source-map-js@1.3.0",
       "scope": "optional",
       "type": "library",
-      "version": "1.2.2"
+      "version": "1.3.0"
     },
     {
-      "bom-ref": "svelte@5.57.3",
+      "bom-ref": "svelte@5.60.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/svelte/-/svelte-5.57.3.tgz"
+          "url": "https://registry.npmjs.org/svelte/-/svelte-5.60.2.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "e6601fb4cdd2a0357d5f4cdd177f3a17da76a6ff2228ec22fca7c14b55e704091508a17354e2c75286bc886580b786eea2270b9b2595469bae0f9c29957390b2"
+          "content": "025b2c7036d7d7b40d875315e193bfedaf17a630eb5930d7f16bf74231f31404ef0bb34bfb3fcf46fbb4a6804091565ef1dbe9be278606a7098a8edaa29921d0"
         }
       ],
       "licenses": [
@@ -4283,23 +4310,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/svelte@5.57.3",
+      "purl": "pkg:npm/svelte@5.60.2",
       "scope": "optional",
       "type": "library",
-      "version": "5.57.3"
+      "version": "5.60.2"
     },
     {
-      "bom-ref": "svelte-check@4.7.8",
+      "bom-ref": "svelte-check@4.7.9",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/svelte-check/-/svelte-check-4.7.8.tgz"
+          "url": "https://registry.npmjs.org/svelte-check/-/svelte-check-4.7.9.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "95a678f461476776f4cf63d68a72562f4b327a173f3d347c68769469388191627ee18dfc9e1c63997b12cfb09b19add574aa2956255bac11f76c636a2002346d"
+          "content": "86bd6628864e758f49481b75282ec6a163096d9afac7de70cdd17130e39b00249ff99f2d044afa769fb1a4fb80426dff6304d74142d454c283cb25aa47b68f07"
         }
       ],
       "licenses": [
@@ -4316,10 +4343,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/svelte-check@4.7.8",
+      "purl": "pkg:npm/svelte-check@4.7.9",
       "scope": "optional",
       "type": "library",
-      "version": "4.7.8"
+      "version": "4.7.9"
     },
     {
       "bom-ref": "tinyglobby@0.2.17",
@@ -4508,17 +4535,17 @@
       "version": "6.0.3"
     },
     {
-      "bom-ref": "vite@8.3.6",
+      "bom-ref": "vite@8.4.1",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/vite/-/vite-8.3.6.tgz"
+          "url": "https://registry.npmjs.org/vite/-/vite-8.4.1.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "508edd2b6f4d9d2e78164fa69a8ee8fa323a53c169ee10e5f97e50d64e39587f9de1d4a56cb554113190fa17e4360bcb406ca81253e3f37ee7672bf830173454"
+          "content": "d9b97c9f7f8690a04a41047c0990beb7edcdbe358204d87d4b40db7eeee1afbf898de83bd6371993bb8a17a9a8f066578c8c2cf8d97a8e1bc07c750edf6d15b9"
         }
       ],
       "licenses": [
@@ -4535,10 +4562,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:npm/vite@8.3.6",
+      "purl": "pkg:npm/vite@8.4.1",
       "scope": "optional",
       "type": "library",
-      "version": "8.3.6"
+      "version": "8.4.1"
     },
     {
       "bom-ref": "vitefu@1.1.3",
@@ -4640,25 +4667,25 @@
         "@fontsource/albert-sans@5.3.0",
         "@fontsource/fredoka@5.3.0",
         "@fontsource/jetbrains-mono@5.3.0",
-        "@tauri-apps/api@2.12.4",
+        "@tauri-apps/api@2.13.0",
         "@tauri-apps/plugin-clipboard-manager@2.5.0",
-        "@tauri-apps/plugin-opener@2.7.2",
+        "@tauri-apps/plugin-opener@2.7.3",
         "@tauri-apps/plugin-process@2.4.0",
         "@tauri-apps/plugin-updater@2.14.1",
         "@userdispatch/sdk@1.0.1",
-        "livekit-client@2.23.0",
+        "livekit-client@2.26.2",
         "@sveltejs/adapter-static@4.0.1",
-        "@sveltejs/kit@3.1.1",
-        "@sveltejs/vite-plugin-svelte@7.3.1",
-        "@tauri-apps/cli@2.12.4",
-        "playwright@1.65.0",
-        "svelte@5.57.3",
-        "svelte-check@4.7.8",
+        "@sveltejs/kit@3.5.0",
+        "@sveltejs/vite-plugin-svelte@7.3.3",
+        "@tauri-apps/cli@2.13.0",
+        "playwright@1.65.2",
+        "svelte@5.60.2",
+        "svelte-check@4.7.9",
         "tsx@4.23.15",
         "typescript@6.0.3",
-        "vite@8.3.6"
+        "vite@8.4.1"
       ],
-      "ref": "desktop@0.9.38"
+      "ref": "desktop@0.9.40"
     },
     {
       "dependsOn": [],
@@ -4817,11 +4844,11 @@
       "dependsOn": [
         "@bufbuild/protobuf@1.10.1"
       ],
-      "ref": "@livekit/protocol@1.52.1"
+      "ref": "@livekit/protocol@1.54.2"
     },
     {
       "dependsOn": [],
-      "ref": "@oxc-project/types@0.156.0"
+      "ref": "@oxc-project/types@0.160.0"
     },
     {
       "dependsOn": [],
@@ -4829,63 +4856,69 @@
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-android-arm-eabi@1.2.16"
+      "ref": "@rolldown/binding-android-arm-eabi@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-android-arm64@1.2.16"
+      "ref": "@rolldown/binding-android-arm64@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-darwin-arm64@1.2.16"
+      "ref": "@rolldown/binding-darwin-arm64@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-darwin-x64@1.2.16"
+      "ref": "@rolldown/binding-darwin-x64@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-freebsd-x64@1.2.16"
+      "ref": "@rolldown/binding-freebsd-x64@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-arm-gnueabihf@1.2.16"
+      "ref": "@rolldown/binding-linux-arm-gnueabihf@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-arm64-gnu@1.2.16"
+      "ref": "@rolldown/binding-linux-arm64-gnu@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-arm64-musl@1.2.16"
+      "ref": "@rolldown/binding-linux-arm64-musl@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-ppc64-gnu@1.2.16"
+      "ref": "@rolldown/binding-linux-ppc64-gnu@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-s390x-gnu@1.2.16"
+      "ref": "@rolldown/binding-linux-s390x-gnu@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-x64-gnu@1.2.16"
+      "ref": "@rolldown/binding-linux-x64-gnu@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-linux-x64-musl@1.2.16"
+      "ref": "@rolldown/binding-linux-x64-musl@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-openharmony-arm64@1.2.16"
+      "ref": "@rolldown/binding-openharmony-arm64@1.3.4"
+    },
+    {
+      "dependsOn": [
+        "@oxc-project/types@0.160.0"
+      ],
+      "ref": "@rolldown/binding-wasm32-wasi@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-win32-arm64-msvc@1.2.16"
+      "ref": "@rolldown/binding-win32-arm64-msvc@1.3.4"
     },
     {
       "dependsOn": [],
-      "ref": "@rolldown/binding-win32-x64-msvc@1.2.16"
+      "ref": "@rolldown/binding-win32-x64-msvc@1.3.4"
     },
     {
       "dependsOn": [],
@@ -4903,26 +4936,27 @@
     },
     {
       "dependsOn": [
-        "@sveltejs/kit@3.1.1"
+        "@sveltejs/kit@3.5.0"
       ],
       "ref": "@sveltejs/adapter-static@4.0.1"
     },
     {
       "dependsOn": [
-        "@sveltejs/vite-plugin-svelte@7.3.1",
-        "svelte@5.57.3",
-        "vite@8.3.6",
+        "@sveltejs/vite-plugin-svelte@7.3.3",
+        "svelte@5.60.2",
+        "vite@8.4.1",
         "typescript@6.0.3",
+        "@jridgewell/trace-mapping@0.3.31",
         "@rolldown/pluginutils@1.0.1",
         "@standard-schema/spec@1.1.0",
         "cookie@2.0.1",
-        "devalue@5.9.4",
+        "devalue@6.0.4",
         "esm-env@1.2.2",
         "magic-string@1.4.3",
         "mrmime@2.0.1",
         "sirv@3.0.2"
       ],
-      "ref": "@sveltejs/kit@3.1.1"
+      "ref": "@sveltejs/kit@3.5.0"
     },
     {
       "dependsOn": [
@@ -4936,106 +4970,98 @@
     },
     {
       "dependsOn": [
-        "svelte@5.57.3",
-        "vite@8.3.6",
-        "deepmerge@4.3.1",
-        "magic-string@1.2.3",
-        "obug@2.1.4",
+        "svelte@5.60.2",
+        "vite@8.4.1",
+        "obug@3.0.0",
         "vitefu@1.1.3"
       ],
-      "ref": "@sveltejs/vite-plugin-svelte@7.3.1"
+      "ref": "@sveltejs/vite-plugin-svelte@7.3.3"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/api@2.13.0"
     },
     {
       "dependsOn": [
-        "@jridgewell/sourcemap-codec@1.6.0"
+        "@tauri-apps/cli-darwin-arm64@2.13.0",
+        "@tauri-apps/cli-darwin-x64@2.13.0",
+        "@tauri-apps/cli-linux-arm-gnueabihf@2.13.0",
+        "@tauri-apps/cli-linux-arm64-gnu@2.13.0",
+        "@tauri-apps/cli-linux-arm64-musl@2.13.0",
+        "@tauri-apps/cli-linux-riscv64-gnu@2.13.0",
+        "@tauri-apps/cli-linux-x64-gnu@2.13.0",
+        "@tauri-apps/cli-linux-x64-musl@2.13.0",
+        "@tauri-apps/cli-win32-arm64-msvc@2.13.0",
+        "@tauri-apps/cli-win32-ia32-msvc@2.13.0",
+        "@tauri-apps/cli-win32-x64-msvc@2.13.0"
       ],
-      "ref": "magic-string@1.2.3"
+      "ref": "@tauri-apps/cli@2.13.0"
     },
     {
       "dependsOn": [],
-      "ref": "@tauri-apps/api@2.12.4"
+      "ref": "@tauri-apps/cli-darwin-arm64@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-darwin-x64@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-arm-gnueabihf@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-arm64-gnu@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-arm64-musl@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-riscv64-gnu@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-x64-gnu@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-linux-x64-musl@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-win32-arm64-msvc@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-win32-ia32-msvc@2.13.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@tauri-apps/cli-win32-x64-msvc@2.13.0"
     },
     {
       "dependsOn": [
-        "@tauri-apps/cli-darwin-arm64@2.12.4",
-        "@tauri-apps/cli-darwin-x64@2.12.4",
-        "@tauri-apps/cli-linux-arm-gnueabihf@2.12.4",
-        "@tauri-apps/cli-linux-arm64-gnu@2.12.4",
-        "@tauri-apps/cli-linux-arm64-musl@2.12.4",
-        "@tauri-apps/cli-linux-riscv64-gnu@2.12.4",
-        "@tauri-apps/cli-linux-x64-gnu@2.12.4",
-        "@tauri-apps/cli-linux-x64-musl@2.12.4",
-        "@tauri-apps/cli-win32-arm64-msvc@2.12.4",
-        "@tauri-apps/cli-win32-ia32-msvc@2.12.4",
-        "@tauri-apps/cli-win32-x64-msvc@2.12.4"
-      ],
-      "ref": "@tauri-apps/cli@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-darwin-arm64@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-darwin-x64@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-arm-gnueabihf@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-arm64-gnu@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-arm64-musl@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-riscv64-gnu@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-x64-gnu@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-linux-x64-musl@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-win32-arm64-msvc@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-win32-ia32-msvc@2.12.4"
-    },
-    {
-      "dependsOn": [],
-      "ref": "@tauri-apps/cli-win32-x64-msvc@2.12.4"
-    },
-    {
-      "dependsOn": [
-        "@tauri-apps/api@2.12.4"
+        "@tauri-apps/api@2.13.0"
       ],
       "ref": "@tauri-apps/plugin-clipboard-manager@2.5.0"
     },
     {
       "dependsOn": [
-        "@tauri-apps/api@2.12.4"
+        "@tauri-apps/api@2.13.0"
       ],
-      "ref": "@tauri-apps/plugin-opener@2.7.2"
+      "ref": "@tauri-apps/plugin-opener@2.7.3"
     },
     {
       "dependsOn": [
-        "@tauri-apps/api@2.12.4"
+        "@tauri-apps/api@2.13.0"
       ],
       "ref": "@tauri-apps/plugin-process@2.4.0"
     },
     {
       "dependsOn": [
-        "@tauri-apps/api@2.12.4"
+        "@tauri-apps/api@2.13.0"
       ],
       "ref": "@tauri-apps/plugin-updater@2.14.1"
     },
@@ -5046,6 +5072,10 @@
     {
       "dependsOn": [],
       "ref": "@types/estree@1.0.9"
+    },
+    {
+      "dependsOn": [],
+      "ref": "@types/sdp-transform@2.15.0"
     },
     {
       "dependsOn": [],
@@ -5079,15 +5109,11 @@
     },
     {
       "dependsOn": [],
-      "ref": "deepmerge@4.3.1"
-    },
-    {
-      "dependsOn": [],
       "ref": "detect-libc@2.1.2"
     },
     {
       "dependsOn": [],
-      "ref": "devalue@5.9.4"
+      "ref": "devalue@6.0.4"
     },
     {
       "dependsOn": [
@@ -5128,7 +5154,7 @@
       "dependsOn": [
         "@jridgewell/sourcemap-codec@1.6.0"
       ],
-      "ref": "esrap@2.3.13"
+      "ref": "esrap@2.4.2"
     },
     {
       "dependsOn": [],
@@ -5219,7 +5245,8 @@
       "dependsOn": [
         "@types/dom-mediacapture-record@1.0.22",
         "@livekit/mutex@1.1.1",
-        "@livekit/protocol@1.52.1",
+        "@livekit/protocol@1.54.2",
+        "@types/sdp-transform@2.15.0",
         "events@3.3.0",
         "jose@6.2.3",
         "loglevel@1.9.2",
@@ -5229,7 +5256,7 @@
         "typed-emitter@2.1.0",
         "webrtc-adapter@9.0.6"
       ],
-      "ref": "livekit-client@2.23.0"
+      "ref": "livekit-client@2.26.2"
     },
     {
       "dependsOn": [],
@@ -5263,7 +5290,11 @@
     },
     {
       "dependsOn": [],
-      "ref": "obug@2.1.4"
+      "ref": "napi-windows-process-start-time@0.1.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "obug@3.0.0"
     },
     {
       "dependsOn": [],
@@ -5275,21 +5306,21 @@
     },
     {
       "dependsOn": [
-        "playwright-core@1.65.0"
+        "playwright-core@1.65.2"
       ],
-      "ref": "playwright@1.65.0"
+      "ref": "playwright@1.65.2"
     },
     {
       "dependsOn": [],
-      "ref": "playwright-core@1.65.0"
+      "ref": "playwright-core@1.65.2"
     },
     {
       "dependsOn": [
         "nanoid@3.3.20",
         "picocolors@1.1.1",
-        "source-map-js@1.2.2"
+        "source-map-js@1.3.0"
       ],
-      "ref": "postcss@8.5.32"
+      "ref": "postcss@8.5.34"
     },
     {
       "dependsOn": [],
@@ -5297,25 +5328,26 @@
     },
     {
       "dependsOn": [
-        "@oxc-project/types@0.156.0",
+        "@oxc-project/types@0.160.0",
         "@rolldown/pluginutils@1.0.1",
-        "@rolldown/binding-android-arm-eabi@1.2.16",
-        "@rolldown/binding-android-arm64@1.2.16",
-        "@rolldown/binding-darwin-arm64@1.2.16",
-        "@rolldown/binding-darwin-x64@1.2.16",
-        "@rolldown/binding-freebsd-x64@1.2.16",
-        "@rolldown/binding-linux-arm-gnueabihf@1.2.16",
-        "@rolldown/binding-linux-arm64-gnu@1.2.16",
-        "@rolldown/binding-linux-arm64-musl@1.2.16",
-        "@rolldown/binding-linux-ppc64-gnu@1.2.16",
-        "@rolldown/binding-linux-s390x-gnu@1.2.16",
-        "@rolldown/binding-linux-x64-gnu@1.2.16",
-        "@rolldown/binding-linux-x64-musl@1.2.16",
-        "@rolldown/binding-openharmony-arm64@1.2.16",
-        "@rolldown/binding-win32-arm64-msvc@1.2.16",
-        "@rolldown/binding-win32-x64-msvc@1.2.16"
+        "@rolldown/binding-android-arm-eabi@1.3.4",
+        "@rolldown/binding-android-arm64@1.3.4",
+        "@rolldown/binding-darwin-arm64@1.3.4",
+        "@rolldown/binding-darwin-x64@1.3.4",
+        "@rolldown/binding-freebsd-x64@1.3.4",
+        "@rolldown/binding-linux-arm-gnueabihf@1.3.4",
+        "@rolldown/binding-linux-arm64-gnu@1.3.4",
+        "@rolldown/binding-linux-arm64-musl@1.3.4",
+        "@rolldown/binding-linux-ppc64-gnu@1.3.4",
+        "@rolldown/binding-linux-s390x-gnu@1.3.4",
+        "@rolldown/binding-linux-x64-gnu@1.3.4",
+        "@rolldown/binding-linux-x64-musl@1.3.4",
+        "@rolldown/binding-openharmony-arm64@1.3.4",
+        "@rolldown/binding-wasm32-wasi@1.3.4",
+        "@rolldown/binding-win32-arm64-msvc@1.3.4",
+        "@rolldown/binding-win32-x64-msvc@1.3.4"
       ],
-      "ref": "rolldown@1.2.16"
+      "ref": "rolldown@1.3.4"
     },
     {
       "dependsOn": [
@@ -5347,7 +5379,7 @@
     },
     {
       "dependsOn": [],
-      "ref": "source-map-js@1.2.2"
+      "ref": "source-map-js@1.3.0"
     },
     {
       "dependsOn": [
@@ -5359,19 +5391,19 @@
         "aria-query@5.3.1",
         "axobject-query@4.1.0",
         "clsx@2.1.1",
-        "devalue@5.9.4",
+        "devalue@6.0.4",
         "esm-env@1.2.2",
-        "esrap@2.3.13",
+        "esrap@2.4.2",
         "is-reference@3.0.3",
         "locate-character@3.0.0",
         "magic-string@0.30.21",
         "zimmerframe@1.1.4"
       ],
-      "ref": "svelte@5.57.3"
+      "ref": "svelte@5.60.2"
     },
     {
       "dependsOn": [
-        "svelte@5.57.3",
+        "svelte@5.60.2",
         "typescript@6.0.3",
         "@jridgewell/trace-mapping@0.3.31",
         "@sveltejs/load-config@0.2.3",
@@ -5380,7 +5412,7 @@
         "picocolors@1.1.1",
         "sade@1.8.1"
       ],
-      "ref": "svelte-check@4.7.8"
+      "ref": "svelte-check@4.7.9"
     },
     {
       "dependsOn": [
@@ -5420,16 +5452,17 @@
         "tsx@4.23.15",
         "lightningcss@1.33.0",
         "picomatch@4.0.7",
-        "postcss@8.5.32",
-        "rolldown@1.2.16",
+        "postcss@8.5.34",
+        "rolldown@1.3.4",
         "tinyglobby@0.2.17",
-        "fsevents@2.3.3"
+        "fsevents@2.3.3",
+        "napi-windows-process-start-time@0.1.0"
       ],
-      "ref": "vite@8.3.6"
+      "ref": "vite@8.4.1"
     },
     {
       "dependsOn": [
-        "vite@8.3.6"
+        "vite@8.4.1"
       ],
       "ref": "vitefu@1.1.3"
     },
@@ -5446,7 +5479,7 @@
   ],
   "metadata": {
     "component": {
-      "bom-ref": "desktop@0.9.38",
+      "bom-ref": "desktop@0.9.40",
       "description": "Petal desktop app - low-latency, multi-window screensharing for macOS and Windows",
       "licenses": [
         {
@@ -5456,10 +5489,10 @@
         }
       ],
       "name": "desktop",
-      "purl": "pkg:npm/desktop@0.9.38",
+      "purl": "pkg:npm/desktop@0.9.40",
       "scope": "required",
       "type": "library",
-      "version": "0.9.38"
+      "version": "0.9.40"
     },
     "lifecycles": [
       {
