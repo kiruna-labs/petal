@@ -4225,17 +4225,17 @@
       "version": "3.0.3"
     },
     {
-      "bom-ref": "protobufjs@7.6.5",
+      "bom-ref": "protobufjs@7.6.6",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/protobufjs/-/protobufjs-7.6.5.tgz"
+          "url": "https://registry.npmjs.org/protobufjs/-/protobufjs-7.6.6.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "fc53c3d2751cf631faadf1638e2f4806a3b3e297121370ac4f59bb129e8c75bd0bc5250c8fc86097a1a898ebd9ce936902aa866970343f7552ad92c5cc8850af"
+          "content": "7580d67634a5e5135bed280fc4641c454f86b6f3fbb367e992b634af8df63dc388699d3fac17311199d037aee226116e422570ef9e090e83ebb8f08d746b1b8e"
         }
       ],
       "licenses": [
@@ -4246,10 +4246,10 @@
         }
       ],
       "name": "protobufjs",
-      "purl": "pkg:npm/protobufjs@7.6.5",
+      "purl": "pkg:npm/protobufjs@7.6.6",
       "scope": "required",
       "type": "library",
-      "version": "7.6.5"
+      "version": "7.6.6"
     },
     {
       "bom-ref": "retry@0.13.1",
@@ -4908,7 +4908,7 @@
       "dependsOn": [
         "google-auth-library@10.9.1",
         "p-retry@4.6.2",
-        "protobufjs@7.6.5",
+        "protobufjs@7.6.6",
         "ws@8.23.1"
       ],
       "ref": "@google/genai@3.7.0"
@@ -5551,7 +5551,7 @@
         "@types/node@26.6.11",
         "long@5.3.2"
       ],
-      "ref": "protobufjs@7.6.5"
+      "ref": "protobufjs@7.6.6"
     },
     {
       "dependsOn": [],
