@@ -17,7 +17,7 @@ test('the meeting window accepts the first mouse', () => {
 test('Petal View accepts the first mouse', () => {
   const src = read('../src-tauri/src/region_window.rs').replace(/\/\/.*$/gm, '');
   const start = src.indexOf('WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route');
-  const end = src.indexOf('builder.build()', start);
+  const end = src.indexOf('builder.build_petal()', start);
   assert.ok(start > -1 && end > start, 'open_region_window builds Petal View with one builder chain');
   assert.match(src.slice(start, end), /\.accept_first_mouse\(true\)/);
 });
