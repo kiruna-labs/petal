@@ -1,2 +1,16 @@
 # Human code owners: every change needs one of their approvals (SOC 2 change management, KIR-1058). Never a bot.
 * @jason-kiruna @thedracle @llitllit @till-kiruna
+
+# Dependency manifests and lockfiles have no code owner, so Dependabot's patch and minor
+# updates can merge on the GitHub Actions approval in .github/workflows/dependabot-auto-merge.yml,
+# a pre-approved standard change under the Secure Development Policy. That workflow approves only
+# Dependabot patch and minor updates, and they merge only once the required checks pass. A person's
+# change to these files still needs an approving review, and every other file, .github/ included,
+# still needs one of the owners above. (Later lines win, so these must stay last.)
+Cargo.toml
+Cargo.lock
+package.json
+package-lock.json
+npm-shrinkwrap.json
+pnpm-lock.yaml
+yarn.lock
