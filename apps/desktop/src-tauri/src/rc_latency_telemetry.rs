@@ -1,16 +1,17 @@
 //! Per-control-session remote-control latency aggregator (#370, tracking #369).
 //!
-//! Stage/dimension keys, histogram vectors and the summary log line are
-//! pinned by `contracts/petal-contracts.json` (`latencyHistogramVectors`,
-//! `remoteControlLatencySummary`). What lands with its first producer, not
-//! here: the Sentry degraded diagnostic (#371/#376). The TS mirror is
+//! Stage/dimension keys, histogram vectors, degraded thresholds and the summary
+//! log line are pinned by `contracts/petal-contracts.json`
+//! (`latencyHistogramVectors`, `remoteControlLatencySummary`). The TS mirror is
 //! `shared/logic/rcLatencyAggregator.ts` (#375); the web controller feeds it.
 //!
 //! Producers call only [`record_stage`], [`record_stage_with_max`], [`add_counter`] and
 //! [`set_dimension`]. The owner
 //! calls [`sync`] on a timer with the current "is control active" truth.
 //! Each interval with samples becomes one `remote_control_latency_summary`
-//! PostHog event and one `remote-control-latency-summary:` log line.
+//! PostHog event, one `remote-control-latency-summary:` log line, and (when
+//! degraded: `photon_ms_p95 > 400` or `input_stall_count >= 5`, #376) one
+//! rate-limited Sentry `remote-control-latency-degraded` diagnostic.
 //! Integer-ms aggregates only: no identities, titles, coordinates or key
 //! data ever enter this module.
 
@@ -24,6 +25,9 @@ pub(crate) const EMIT_INTERVAL: Duration = Duration::from_secs(60);
 pub(crate) const FINAL_MIN_SAMPLES: u32 = 5;
 pub(crate) const MAX_EVENTS_PER_SESSION: u32 = 120;
 pub(crate) const LOG_PREFIX: &str = "remote-control-latency-summary:";
+/// #369 / #376: Sentry `remote-control-latency-degraded` thresholds.
+pub(crate) const DEGRADED_PHOTON_P95_ABOVE_MS: u32 = 400;
+pub(crate) const DEGRADED_INPUT_STALLS_AT_LEAST: u64 = 5;
 
 /// Upper edges of every bucket; bucket `j` is `[edges[j-1], edges[j])` with
 /// `edges[-1] = 0`. Built by repeated multiplication (correctly rounded IEEE
@@ -336,6 +340,50 @@ impl Summary {
         }
         line
     }
+
+    fn stage(&self, stage: Stage) -> Option<HistogramStats> {
+        self.stages
+            .iter()
+            .find(|(s, _)| *s == stage)
+            .map(|(_, stats)| *stats)
+    }
+
+    fn counter(&self, counter: Counter) -> Option<u64> {
+        self.counters
+            .iter()
+            .find(|(c, _)| *c == counter)
+            .map(|(_, v)| *v)
+    }
+
+    fn dimension(&self, dimension: Dimension) -> Option<&str> {
+        self.dimensions
+            .iter()
+            .find(|(d, _)| *d == dimension)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// #369 / #376 thresholds: `photon_ms_p95 > 400` or `input_stall_count >= 5`.
+    pub(crate) fn is_degraded(&self) -> bool {
+        self.stage(Stage::PhotonMs)
+            .is_some_and(|stats| stats.p95 > DEGRADED_PHOTON_P95_ABOVE_MS)
+            || self
+                .counter(Counter::InputStallCount)
+                .is_some_and(|stalls| stalls >= DEGRADED_INPUT_STALLS_AT_LEAST)
+    }
+
+    /// The component stage with the largest p50 (`photon_ms` is the end-to-end
+    /// total, so it never dominates itself).
+    pub(crate) fn dominant_stage(&self) -> Option<Stage> {
+        self.stages
+            .iter()
+            .filter(|(stage, stats)| *stage != Stage::PhotonMs && stats.n > 0)
+            .max_by_key(|(_, stats)| stats.p50)
+            .map(|(stage, _)| *stage)
+    }
+}
+
+pub(crate) fn summary_dimension_or_unknown(summary: &Summary, dimension: Dimension) -> &str {
+    summary.dimension(dimension).unwrap_or("unknown")
 }
 
 struct Session {
@@ -588,6 +636,13 @@ pub(crate) fn sync(role: RcRole, active: bool) {
     if let Some(summary) = aggregator(role).sync_at(active, Instant::now()) {
         log::info!("{}", summary.log_line());
         crate::analytics::remote_control_latency_summary(&summary);
+        if summary.is_degraded() {
+            crate::logging::capture_sentry_diagnostic(
+                crate::logging::SentryDiagnosticEvent::RemoteControlLatencyDegraded(
+                    crate::logging::RemoteControlLatencyDegradedDiagnostic::from_summary(&summary),
+                ),
+            );
+        }
     }
 }
 
@@ -647,9 +702,17 @@ mod tests {
         interval_ms: u64,
         final_min_samples: u32,
         max_events_per_session: u32,
+        degraded: DegradedContract,
         log_prefix: String,
         example: Example,
         controller_example: Example,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct DegradedContract {
+        photon_p95_above_ms: u32,
+        input_stall_count_at_least: u64,
     }
 
     #[derive(Deserialize)]
@@ -771,6 +834,14 @@ mod tests {
         assert_eq!(contract.interval_ms, EMIT_INTERVAL.as_millis() as u64);
         assert_eq!(contract.final_min_samples, FINAL_MIN_SAMPLES);
         assert_eq!(contract.max_events_per_session, MAX_EVENTS_PER_SESSION);
+        assert_eq!(
+            contract.degraded.photon_p95_above_ms,
+            DEGRADED_PHOTON_P95_ABOVE_MS
+        );
+        assert_eq!(
+            contract.degraded.input_stall_count_at_least,
+            DEGRADED_INPUT_STALLS_AT_LEAST
+        );
         assert_eq!(contract.log_prefix, LOG_PREFIX);
     }
 
@@ -1031,5 +1102,61 @@ mod tests {
         drop(guard);
         assert!(elapsed < Duration::from_secs(1), "record_stage waited on the lock");
         assert_eq!(aggregator.contended_drops(), 1000);
+    }
+
+    #[test]
+    fn degraded_threshold_in_both_directions_and_dominant_stage() {
+        let stats = |p50, p95| HistogramStats {
+            p50,
+            p95,
+            max: p95,
+            n: 10,
+        };
+        let mut summary = Summary {
+            role: RcRole::Controller,
+            rc_session_id: "0".repeat(32),
+            interval_s: 60,
+            is_final: false,
+            stages: vec![
+                (Stage::InputLegMs, stats(12, 30)),
+                (Stage::JbDelayMs, stats(80, 120)),
+                (Stage::PhotonMs, stats(300, DEGRADED_PHOTON_P95_ABOVE_MS)),
+            ],
+            counters: vec![(Counter::InputStallCount, DEGRADED_INPUT_STALLS_AT_LEAST - 1)],
+            max_counters: vec![],
+            dimensions: vec![],
+        };
+        assert!(
+            !summary.is_degraded(),
+            "p95 400 is not above 400; 4 stalls is under 5"
+        );
+        assert_eq!(
+            summary.dominant_stage(),
+            Some(Stage::JbDelayMs),
+            "photon_ms is the total and never dominates itself"
+        );
+        summary.stages[2].1.p95 = DEGRADED_PHOTON_P95_ABOVE_MS + 1;
+        assert!(summary.is_degraded());
+        summary.stages[2].1.p95 = 100;
+        summary.counters[0].1 = DEGRADED_INPUT_STALLS_AT_LEAST;
+        assert!(summary.is_degraded());
+        assert_eq!(
+            summary_dimension_or_unknown(&summary, Dimension::SameEdge),
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn stalls_trip_degraded_and_clear_on_the_next_interval() {
+        let aggregator = Aggregator::new(RcRole::Host);
+        let t0 = Instant::now();
+        aggregator.sync_at(true, t0);
+        aggregator.record_stage(Stage::ReplayInjectMs, 3.0);
+        aggregator.add_counter(Counter::InputStallCount, DEGRADED_INPUT_STALLS_AT_LEAST);
+        let summary = aggregator.sync_at(true, t0 + EMIT_INTERVAL).unwrap();
+        assert!(summary.is_degraded(), "5 stalls trips the degraded threshold");
+        aggregator.record_stage(Stage::ReplayInjectMs, 3.0);
+        let next = aggregator.sync_at(true, t0 + EMIT_INTERVAL * 2).unwrap();
+        assert!(!next.is_degraded(), "counter resets between intervals");
     }
 }
