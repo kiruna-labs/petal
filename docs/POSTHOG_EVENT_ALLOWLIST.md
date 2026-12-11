@@ -167,8 +167,9 @@ log-spaced buckets (about 5%) over 0-5000 ms; percentiles are nearest-rank.
 Every send passes the single consent check (#377's usage-stats opt-out):
 `usage_stats_enabled()` in `analytics.rs`, `usageStatsEnabled()` in the web
 `analytics.ts`.
-The Sentry `remote-control-latency-degraded` diagnostic (#371/#376) is added
-to this table with its producer. Do not map
+Sentry gets one closed-tag diagnostic, `remote-control-latency-degraded`
+(native only, #376), when an interval has `photon_ms_p95 > 400` or
+`input_stall_count >= 5`. Do not map
 `log::error!` onto these; emit from the same call sites that today `warn!`
 the watchdog, once per transition, with the buckets above.
 
