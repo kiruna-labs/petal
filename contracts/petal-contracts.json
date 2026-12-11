@@ -3017,6 +3017,10 @@
     "intervalMs": 60000,
     "finalMinSamples": 5,
     "maxEventsPerSession": 120,
+    "degraded": {
+      "photonP95AboveMs": 400,
+      "inputStallCountAtLeast": 5
+    },
     "logPrefix": "remote-control-latency-summary:",
     "example": {
       "summary": {
