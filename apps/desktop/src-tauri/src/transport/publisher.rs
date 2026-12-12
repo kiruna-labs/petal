@@ -273,6 +273,8 @@ pub enum RoomConnectionError {
     Connect(#[from] livekit::RoomError),
     #[error("invalid video publish configuration: {0}")]
     InvalidVideoConfig(String),
+    #[error("video publish timed out after {0:?}")]
+    PublishTimedOut(std::time::Duration),
 }
 
 /// Encoding quality tier for a published window track (SPEC.md §4.3

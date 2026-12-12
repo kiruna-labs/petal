@@ -88,7 +88,7 @@ on:
         default: ""
         type: string
       net_loss_pct:
-        description: "RED-PROOF ONLY (#378): override the impaired pass's loss % each way (default PETAL_NET_IMPAIR_LOSS_PCT). Leave empty."
+        description: "RED-PROOF ONLY (#378): override the impaired pass's loss % each way (default PETAL_NET_IMPAIR_LOSS_PCT). 2 or more also asserts the attribution loss row (web NACKs up, host replay still). Leave empty."
         required: false
         default: ""
         type: string
@@ -325,11 +325,11 @@ jobs:
       # To quarantine one, remove it from this list first.
       E2E_REQUIRED_RC_CASES: "37,38,39,40,41,42"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -1043,12 +1043,11 @@ jobs:
                 node "$VERDICT" latency --pass impaired --results "$IMPAIRED_RESULTS_JSON" --photon "$IMPAIRED_PHOTON_JSON" \
                 --host-log "$IMPAIRED_PETAL_LOG" --json "$IMPAIRED_LATENCY_JSON" 2>&1 | tee -a "$HARNESS_LOG"
               [ "${PIPESTATUS[0]}" -eq 0 ] || gate_fail=1
-              if [ "$NET_DELAY_MS" -gt 0 ]; then
-                echo "==> Post-suite: stage attribution (clean vs impaired)" | tee -a "$HARNESS_LOG"
-                node "$VERDICT" attribution --pass impaired --clean "$LATENCY_JSON" --impaired "$IMPAIRED_LATENCY_JSON" \
-                  --delay-ms "$NET_DELAY_MS" 2>&1 | tee -a "$HARNESS_LOG"
-                [ "${PIPESTATUS[0]}" -eq 0 ] || gate_fail=1
-              fi
+              # Every impaired pass gets a verdict; 0ms at < 2% loss fails it (nothing assertable).
+              echo "==> Post-suite: stage attribution (clean vs impaired)" | tee -a "$HARNESS_LOG"
+              node "$VERDICT" attribution --pass impaired --clean "$LATENCY_JSON" --impaired "$IMPAIRED_LATENCY_JSON" \
+                --delay-ms "$NET_DELAY_MS" --loss-pct "$NET_LOSS_PCT" 2>&1 | tee -a "$HARNESS_LOG"
+              [ "${PIPESTATUS[0]}" -eq 0 ] || gate_fail=1
               set -e
             fi
           fi
@@ -1167,14 +1166,14 @@ jobs:
       PETAL_DISABLE_AUDIO: 1
       E2E_FREEZE_SOAK_BLOCKING: "true"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
           # Same runner as live-loopback: keep its target/ so only the
           # desktop crate relinks.
           clean: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -1337,13 +1336,13 @@ jobs:
       PETAL_DISABLE_AUDIO: 1
     steps:
       - name: Check out the ref under test
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.camera_soak_ref }}
           clean: false
 
       - name: Check out the soak harness (this workflow's ref)
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           path: .camsoak-harness
@@ -1360,7 +1359,7 @@ jobs:
             echo "applied camera-synth-realistic.patch"
           fi
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm

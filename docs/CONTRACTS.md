@@ -224,6 +224,70 @@ the `roomCredentials` access code). Files to change together:
 - `web-harness/src/controls.ts` (`tokenRequestBody`)
 - `web-harness/tests/displayNames.test.ts`
 
+## Live streaming
+
+A sharer can go live with one share to an RTMP(S) destination, encoded on
+their own computer. One live stream per room. The room is LIVE when any
+participant has the **`petal.live` participant attribute**, set by the
+desktop sharer before any media goes out (going live fails if the server
+does not accept it), kept written until it sticks and again after every
+reconnect, and cleared on stop/failure/leave:
+`{"mode":"client","startedAt":<ms>,"windowId":<u32>,"state":"live"|"paused"}`
+(exactly this key order). The live share is `(participant identity,
+windowId)`; viewers mark that share's surface LIVE.
+
+**Concurrent streams.** Every participant with a valid `petal.live` value
+is a stream; malformed values are ignored. Streams are ordered by
+`(startedAt, identity)` and the first is the room's live stream. Every
+client badges each stream's share, not only the first. A streamer whose own
+stream is not first stops with "Someone else in this meeting went live
+first", so two simultaneous starts leave exactly one. Fixture:
+`streamLiveDerivation`.
+
+**Opting out of streams.** A participant who keeps their audio off live
+streams sets the **`petal.stream-optout`** attribute to `"1"`, and one who is
+included sets it to **`"0"`** (any other present value also includes them). A
+missing or empty value is unknown: a streamer hears a remote participant only
+while it knows their value and it isn't `"1"`, so an attribute lost to a
+rejoin or full reconnect takes their audio off the stream until it is written
+again. Clients that never write the attribute (Petal 0.9.38 and older) are
+never heard on a stream. The grace period below still applies once the value
+is known.
+Desktop and browser clients write `"1"` or `"0"` on join, before they publish a
+microphone, on every change, and again after every reconnect (a full
+reconnect rejoins with no attributes); a failed write is retried until it
+sticks. An opted-out client whose opt-out the server hasn't accepted (5 s on
+join) does not publish a microphone. Browser guests have the control in the meeting at all times, not only
+while something is live, and the choice is kept per room. The streamer's mix
+drops an opted-out participant's tracks at once and restores them when they
+opt back in. Those tracks still feed the streamer's echo reference, and the
+streamer's own setting never applies to their own stream.
+
+**Consent before remote audio.** A streamer mixes no other participant's
+audio until its own `petal.live` has been accepted by the server and
+**`remoteAudioGraceMs`** (5000) has passed, so everyone has seen LIVE and had
+the chance to opt out. Someone who arrives (or reconnects) mid-stream waits
+the same grace from their arrival, and their current opt-out is read on
+arrival. From the moment the streamer's room starts reconnecting, remote
+audio leaves the stream until its `petal.live` is written again and the grace
+has passed again. The streamer's own audio is not gated. Fixture:
+`streamOptOutAttribute`.
+
+Output rules (size, fps, bitrate) live in
+`apps/desktop/src-tauri/src/streaming/plan.rs`. A plan input with
+**`cpuEncode: true`** (absent means false) is for a computer that encodes on
+the CPU (Windows with no D3D11 video device): Auto stays within 1080p and
+30 fps there, and explicit sizes are unchanged. The go-live dialog's CPU hint
+quotes that ceiling (`STREAM_CPU_AUTO_MAX` in
+`apps/desktop/src/lib/data/liveStream.ts`). Fixtures:
+`streamOutputPlans`, `streamFpsCeilings`, `streamLiveAttribute`,
+`streamLiveDerivation`, `streamOptOutAttribute`. Files to change together:
+
+- `apps/desktop/src-tauri/src/streaming/plan.rs`, `streaming/wire.rs`,
+  `streaming/audio_tap.rs` (`REMOTE_AUDIO_GRACE`), `streaming/attributes.rs`
+- `web-harness/src/liveStream.ts` (`tests/liveStream.test.ts`)
+- `apps/desktop/src/lib/data/liveStream.ts` (`tests/liveStream.test.ts`)
+
 ## Room status (proof of possession) — replaces the public directory
 
 There is **no public room directory.** `GET /api/rooms` returns **410 Gone**
@@ -866,6 +930,19 @@ Kinds and additive capability envelope:
   operation; `submitted` means the host submitted input to the OS but did not
   observe the target application's effect. A successful disposition cannot
   carry `failureCode`. (Fixture vector: `result-applied-v2`.)
+- `inputFrame` (#376): host-to-controller, reliable, targeted at the
+  controller (`targetUserId`), sent by the window owner (`controllerId`, as on
+  `result`). `seq` is the controller's input `seq`; `frameId` the trailer
+  `frame_id` of the first published frame that shows that input;
+  `contentChange` is `detected` (the capture had dirty rects) or `unknown`
+  ("the next frame"; a newer or missing value reads as `unknown`); `trackSid`
+  the LiveKit sid of the publication that frame id belongs to (a republish
+  restarts ids, so a frame of another publication never matches). Sent only
+  for discrete ops (pointer down/click, a non-repeat key down, text, and the
+  first wheel of a burst: 500 ms of wheel silence), at most 4/s per
+  controller, never for a pointer move. A missing or non-u32 `frameId` drops
+  the packet. Old controllers ignore the kind (`RemoteControlType::Unknown`;
+  the web parser's kind list). (Fixture vector: `input-frame`.)
 
 `modifiers` is `{ "alt": boolean, "ctrl": boolean, "meta": boolean, "shift": boolean }`.
 
@@ -1094,7 +1171,7 @@ Transport policy is authoritative in the contract fixture:
 | Packet | Reliability | Destination | Authority |
 |---|---|---|---|
 | `request`, `release` | reliable | host | authenticated controller |
-| `status`, `result` | reliable | controller | authenticated host |
+| `status`, `result`, `inputFrame` | reliable | controller | authenticated host |
 | pointer move with no held buttons | lossy | host | authenticated controller |
 | held-pointer or discrete pointer | reliable | host | authenticated controller |
 | legacy wheel | reliable | host | authenticated controller |
@@ -1560,6 +1637,26 @@ verdict parses the line, and the web client reproduces it
   and is always estimated: `present_timing=estimated`. The web controller's
   `receive_to_present_ms` is a different span (packet receive to expected
   display) and does not set `present_timing`.
+- Press-to-photon (#376): `photon_ms` = presentation of the first frame
+  whose trailer id is `>=` the host's `inputFrame.frameId` − the controller's
+  monotonic send instant for that input `seq` (`performance.now()` at the web
+  publish, `Instant` at the native `remote_control_send`, never for a chunked text's chunks, whose seqs the overlay reserves with `reserveSeqs`; never the wall-clock
+  `sentAtMs`). Both ends are the controller's clock, so no offset. Web presentation is the rVFC `expectedDisplayTime` (the same
+  loop as `capture_to_present_ms`); native is the compositor hand-off
+  (`Instant`) + one refresh (estimated). `photonCorrelator` pins the bounds (64 sent inputs, 2 s
+  for an unannounced one, 2 s presented-frame ring for a frame that beat the
+  `inputFrame`, 1 s timeout); `photonCorrelatorVectors` and
+  `photonInputFilterVectors` are run by `shared/logic/photonCorrelator.ts` and
+  `rc_photon.rs`. An announced input not presented within 1 s adds one
+  `photon_timeout`, never a sample. Presented frames are keyed by
+  track sid: a switch drops older frames and other-publication announcements.
+  A frame-id drop within one track, a re-grant or a release clears the state
+  (native: every host `active` status is a new grant, so a reconnect resync
+  can drop an in-flight sample; it never scores a wrong one) (the host also
+  clears a controller's markers when it revokes that controller). The controller sets
+  `content_change` from the host's `contentChange`. Host: macOS only (the
+  #373 match point in the ScreenCaptureKit callback; the frame id is the one
+  that publish accepted). A Windows host sends no `inputFrame` yet.
 - `jbMinMsBucketVectors` (#375/#374): the `jb_min_ms` dimension is the
   bucket of that interval average (`0` below 0.5 ms, then `1_19`, `20_49`,
   `50_99`, `100_199`, `200_plus`), never raw ms.
@@ -1580,7 +1677,8 @@ verdict parses the line, and the web client reproduces it
 No wire field changed in #370, #374 or #375, so there is no old-peer fixture
 (#375 reads the existing `petal.latency-probe` pong timestamps and the
 existing frame-metadata trailer). The #371
-timing fields are wire fields; see "Timing fields" under Remote Control. The
+timing fields are wire fields; see "Timing fields" under Remote Control.
+#376's `inputFrame` is an additive kind with its own fixture. The
 `telemetrySessionId` status field from #369's design is not added yet; the
 host mints its own `rc_session_id`.
 

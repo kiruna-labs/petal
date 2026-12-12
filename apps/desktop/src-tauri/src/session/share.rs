@@ -239,6 +239,218 @@ where
 const SHARE_PUBLISH_RECONNECT_SETTLE: Duration = Duration::from_secs(10);
 const SHARE_PUBLISH_RECONNECT_POLL: Duration = Duration::from_millis(100);
 
+/// #274: wall-clock budget for the initial `media_publish` before entering the
+/// adopt-or-republish recovery window, and the grace window during which a
+/// slow in-flight publish can still be adopted while one bounded republish is
+/// attempted. Worst-case wall-clock bound for a hung publish is 20 s (12 + 8).
+const SHARE_MEDIA_PUBLISH_BUDGET: Duration = Duration::from_secs(12);
+const SHARE_MEDIA_PUBLISH_ADOPT_GRACE: Duration = Duration::from_secs(8);
+
+/// Spawn a detached cleanup task so a superseded/timed-out publish future that
+/// later resolves with `Ok(track)` never leaves an orphan track on the SFU.
+fn detach_duplicate_publish_cleanup<T, Cleanup, CleanupFut>(
+    handle: tokio::task::JoinHandle<Result<T, RoomConnectionError>>,
+    cleanup: Cleanup,
+) where
+    T: Send + 'static,
+    Cleanup: FnOnce(T) -> CleanupFut + Send + 'static,
+    CleanupFut: Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        if let Ok(Ok(late_track)) = handle.await {
+            cleanup(late_track).await;
+        }
+    });
+}
+
+/// #274: bound `media_publish` so a hung LiveKit AddTrack RPC never wedges
+/// `start_share` (and `share_toggle_lock`) forever, without blindly dropping
+/// an in-flight publish that might still complete on the server:
+/// 1. Run the first publish in a spawned task for up to `budget` (12 s).
+/// 2. If it does not settle in time, keep it alive for up to `adopt_grace`
+///    (8 s). While the room is `Reconnecting`, wait for `Connected` while
+///    still adopting the first publish if it resolves.
+/// 3. Once the room is `Connected`, race the still-in-flight first publish
+///    against one bounded republish attempt. Whichever succeeds first is
+///    adopted; any still-running duplicate gets a detached cleanup task that
+///    unpublishes it if it ever resolves late.
+/// 4. If neither succeeds within `budget + adopt_grace`, detach cleanup for
+///    any still-running task(s) and return `RoomConnectionError::PublishTimedOut`.
+async fn publish_media_bounded_adopt_or_republish<
+    T,
+    Publish,
+    PublishFut,
+    ConnState,
+    Cleanup,
+    CleanupFut,
+>(
+    window_id: u32,
+    mut make_publish: Publish,
+    connection_state: ConnState,
+    cleanup: Cleanup,
+    budget: Duration,
+    adopt_grace: Duration,
+) -> Result<T, RoomConnectionError>
+where
+    T: Send + 'static,
+    Publish: FnMut() -> PublishFut,
+    PublishFut: Future<Output = Result<T, RoomConnectionError>> + Send + 'static,
+    ConnState: Fn() -> livekit::ConnectionState,
+    Cleanup: Fn(T) -> CleanupFut + Clone + Send + 'static,
+    CleanupFut: Future<Output = ()> + Send + 'static,
+{
+    let total_budget = budget + adopt_grace;
+    let mut first = tokio::spawn(make_publish());
+
+    // Phase 1: fast path within `budget`.
+    match tokio::time::timeout(budget, &mut first).await {
+        Ok(Ok(result)) => return result,
+        Ok(Err(join_err)) => {
+            return Err(RoomConnectionError::Connect(
+                livekit::RoomError::Engine(livekit::rtc_engine::EngineError::Internal(
+                    format!("media publish task aborted: {join_err}").into(),
+                )),
+            ));
+        }
+        Err(_) => {
+            log::warn!(
+                "session: start_share(window {window_id}) media publish exceeded {}ms budget; keeping in-flight publish alive for up to {}ms to adopt or republish once (#274)",
+                budget.as_millis(),
+                adopt_grace.as_millis(),
+            );
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + adopt_grace;
+
+    // Phase 2a: if the room is currently reconnecting, wait for Connected while
+    // still adopting `first` if it completes in the meantime.
+    loop {
+        match connection_state() {
+            livekit::ConnectionState::Connected => break,
+            livekit::ConnectionState::Disconnected => {
+                log::warn!(
+                    "session: start_share(window {window_id}) room disconnected during bounded publish adopt grace; detaching cleanup (#274)"
+                );
+                detach_duplicate_publish_cleanup(first, cleanup);
+                return Err(RoomConnectionError::PublishTimedOut(total_budget));
+            }
+            livekit::ConnectionState::Reconnecting => {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    log::warn!(
+                        "session: start_share(window {window_id}) media publish timed out after {}ms while room stayed reconnecting; detaching cleanup (#274)",
+                        total_budget.as_millis(),
+                    );
+                    detach_duplicate_publish_cleanup(first, cleanup);
+                    return Err(RoomConnectionError::PublishTimedOut(total_budget));
+                }
+                let step = remaining.min(SHARE_PUBLISH_RECONNECT_POLL);
+                tokio::select! {
+                    biased;
+                    joined = &mut first => {
+                        return match joined {
+                            Ok(Ok(track)) => {
+                                log::info!(
+                                    "session: start_share(window {window_id}) adopted late in-flight publish while waiting for reconnect (#274)"
+                                );
+                                Ok(track)
+                            }
+                            Ok(Err(err)) => Err(err),
+                            Err(_) => Err(RoomConnectionError::PublishTimedOut(total_budget)),
+                        };
+                    }
+                    _ = tokio::time::sleep(step) => {}
+                }
+            }
+        }
+    }
+
+    // Phase 2b: room is Connected. Before launching a retry, check if the
+    // deadline already elapsed or `first` already resolved.
+    if tokio::time::Instant::now() >= deadline {
+        detach_duplicate_publish_cleanup(first, cleanup);
+        return Err(RoomConnectionError::PublishTimedOut(total_budget));
+    }
+
+    let mut retry = tokio::spawn(make_publish());
+    let mut first_done = false;
+    let mut retry_done = false;
+    let mut last_error: Option<RoomConnectionError> = None;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            if !first_done {
+                detach_duplicate_publish_cleanup(first, cleanup.clone());
+            }
+            if !retry_done {
+                detach_duplicate_publish_cleanup(retry, cleanup);
+            }
+            log::warn!(
+                "session: start_share(window {window_id}) media publish timed out after {}ms (adopt + republish exhausted); detaching cleanup (#274)",
+                total_budget.as_millis(),
+            );
+            return Err(RoomConnectionError::PublishTimedOut(total_budget));
+        }
+
+        tokio::select! {
+            biased;
+            joined = &mut first, if !first_done => {
+                first_done = true;
+                match joined {
+                    Ok(Ok(track)) => {
+                        log::info!(
+                            "session: start_share(window {window_id}) adopted late initial media publish during grace window (#274)"
+                        );
+                        if !retry_done {
+                            detach_duplicate_publish_cleanup(retry, cleanup);
+                        }
+                        return Ok(track);
+                    }
+                    Ok(Err(err)) => {
+                        last_error = Some(err);
+                        if retry_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                    Err(_) => {
+                        if retry_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                }
+            }
+            joined = &mut retry, if !retry_done => {
+                retry_done = true;
+                match joined {
+                    Ok(Ok(track)) => {
+                        log::info!(
+                            "session: start_share(window {window_id}) bounded republish succeeded; detaching late-duplicate cleanup for initial publish (#274)"
+                        );
+                        if !first_done {
+                            detach_duplicate_publish_cleanup(first, cleanup);
+                        }
+                        return Ok(track);
+                    }
+                    Ok(Err(err)) => {
+                        last_error = Some(err);
+                        if first_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                    Err(_) => {
+                        if first_done {
+                            return Err(last_error.unwrap_or(RoomConnectionError::PublishTimedOut(total_budget)));
+                        }
+                    }
+                }
+            }
+            _ = tokio::time::sleep(remaining) => {}
+        }
+    }
+}
+
 /// Only an engine failure (signal/connection/publication timeout) can be the
 /// reconnect's fault; a bad config or a rejected request is not retried.
 fn is_reconnect_transient_publish_error(error: &RoomConnectionError) -> bool {
@@ -1886,6 +2098,22 @@ fn trace_interaction_push(
     );
 }
 
+/// #376: only a frame the source ACCEPTED is encoded, so only it can carry a
+/// trailer `frame_id` the controller will see. Raw-capture pushes only: the
+/// #373 match point (`note_captured_frame`) numbers raw captures.
+fn announce_input_frames(
+    app: &tauri::AppHandle,
+    window_id: u32,
+    capture_seq: u64,
+    track_sid: &str,
+    timing: Option<crate::transport::publisher::PublishedFrameTiming>,
+) {
+    if let Some(timing) = timing.filter(|t| t.source_accepted) {
+        // The sid scopes the frame id to this publication (a republish restarts ids).
+        crate::remote_control::announce_published_frame(app, window_id, capture_seq, timing.frame_id, track_sid);
+    }
+}
+
 /// Per-window "last remote input applied" timestamp for the interaction-burst
 /// policy (#290 step 5). Reuses `note_remote_interaction`'s existing
 /// epoch/timestamp plumbing -- every typing/wheel/drag event that lands on
@@ -3374,6 +3602,30 @@ impl SessionState {
         let room_connection = guard.joined.as_ref().map(|j| j.room_connection.clone());
         let identity = guard.joined.as_ref().map(|j| j.identity.clone());
         (room_connection, identity, frames)
+    }
+
+    /// Live streaming (client mode): the joined room, our identity, and the
+    /// window ids we share right now.
+    pub(crate) fn live_stream_context(&self) -> Option<(Arc<livekit::Room>, String, Vec<u32>)> {
+        let guard = self.inner.lock_unpoisoned();
+        let joined = guard.joined.as_ref()?;
+        Some((
+            joined.room_connection.room(),
+            joined.identity.clone(),
+            guard.shares.keys().copied().collect(),
+        ))
+    }
+
+    /// Live streaming (client mode): a share's captured size and the cadence
+    /// it runs at while live (full quality, under its priority's cap).
+    pub(crate) fn live_stream_capture(&self, window_id: u32) -> Option<((u32, u32), u32)> {
+        let guard = self.inner.lock_unpoisoned();
+        let share = guard.shares.get(&window_id)?;
+        let size = share.capture.configuration_handle().configured_output();
+        let fps = ShareQuality::Full
+            .capture_fps()
+            .min(share.priority.lock_unpoisoned().capture_fps());
+        Some((size, fps))
     }
 
     /// Current frame of one active local share, if `window_id` is one of this
@@ -5488,13 +5740,38 @@ async fn start_share_with_capture_source(
                 publish_with_reconnect_retry(
                     window_id,
                     || {
-                        room_connection.publish_window_at_with_recovery_context(
-                            width,
-                            height,
-                            ShareQuality::Full,
-                            Some(window_id),
-                            Some(encoder_wedge_recovery.clone()),
-                            false,
+                        let room_for_publish = room_connection.clone();
+                        let room_for_state = room_connection.clone();
+                        let encoder_wedge_recovery = encoder_wedge_recovery.clone();
+                        publish_media_bounded_adopt_or_republish(
+                            window_id,
+                            move || {
+                                let room_connection = room_for_publish.clone();
+                                let encoder_wedge_recovery = encoder_wedge_recovery.clone();
+                                async move {
+                                    room_connection
+                                        .publish_window_at_with_recovery_context(
+                                            width,
+                                            height,
+                                            ShareQuality::Full,
+                                            Some(window_id),
+                                            Some(encoder_wedge_recovery),
+                                            false,
+                                        )
+                                        .await
+                                }
+                            },
+                            move || room_for_state.room().connection_state(),
+                            move |duplicate| async move {
+                                let _ = unpublish_with_timeout(
+                                    &duplicate,
+                                    window_id,
+                                    "late duplicate after bounded start-share publish",
+                                )
+                                .await;
+                            },
+                            SHARE_MEDIA_PUBLISH_BUDGET,
+                            SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
                         )
                     },
                     || room_connection.room().connection_state(),
@@ -5504,33 +5781,60 @@ async fn start_share_with_capture_source(
             .await
         }
         SharePublishOrigin::PostWakeRestart => {
-            let app_for_recovery = app.clone();
-            let recovery = PostWakeEncoderFallbackRecovery::new(
-                POST_WAKE_SOFTWARE_ENCODER_RETRY_DELAY,
-                move || {
-                    Box::pin(async move {
-                        let state = app_for_recovery.state::<SessionState>();
-                        retry_post_wake_software_encoder_fallback(
-                            state.inner(),
-                            window_id,
-                            started_seq,
-                        )
-                        .await;
-                    })
-                },
-            );
             publish_media_while_metadata_runs(
                 metadata_task,
-                room_connection.publish_window_at_after_wake(
-                    width,
-                    height,
-                    ShareQuality::Full,
+                publish_media_bounded_adopt_or_republish(
                     window_id,
-                    recovery,
-                    Some(
-                        wedge_recovery_for_share(&app, window_id, started_seq, 0)
-                            .with_share_exhaustion_flag(share_exhaustion_reported.clone()),
-                    ),
+                    || {
+                        let room_connection = room_connection.clone();
+                        let app_for_recovery = app.clone();
+                        let app_for_wedge = app.clone();
+                        let share_exhaustion_reported = share_exhaustion_reported.clone();
+                        async move {
+                            let recovery = PostWakeEncoderFallbackRecovery::new(
+                                POST_WAKE_SOFTWARE_ENCODER_RETRY_DELAY,
+                                move || {
+                                    Box::pin(async move {
+                                        let state = app_for_recovery.state::<SessionState>();
+                                        retry_post_wake_software_encoder_fallback(
+                                            state.inner(),
+                                            window_id,
+                                            started_seq,
+                                        )
+                                        .await;
+                                    })
+                                },
+                            );
+                            room_connection.publish_window_at_after_wake(
+                                width,
+                                height,
+                                ShareQuality::Full,
+                                window_id,
+                                recovery,
+                                Some(
+                                    wedge_recovery_for_share(
+                                        &app_for_wedge,
+                                        window_id,
+                                        started_seq,
+                                        0,
+                                    )
+                                    .with_share_exhaustion_flag(share_exhaustion_reported),
+                                ),
+                            )
+                            .await
+                        }
+                    },
+                    || room_connection.room().connection_state(),
+                    move |duplicate| async move {
+                        let _ = unpublish_with_timeout(
+                            &duplicate,
+                            window_id,
+                            "late duplicate after bounded post-wake publish",
+                        )
+                        .await;
+                    },
+                    SHARE_MEDIA_PUBLISH_BUDGET,
+                    SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
                 ),
             )
             .await
@@ -5685,6 +5989,11 @@ async fn start_share_with_capture_source(
     let interaction_signal = Arc::new(InteractionSignal::default());
     register_interaction_signal(window_id, &interaction_signal);
     let (monitor_activation_tx, monitor_activation_rx) = tokio::sync::oneshot::channel();
+    state
+        .inner
+        .lock_unpoisoned()
+        .region_warning_pump_seq
+        .insert(window_id, started_seq);
     let SharePumpRuntime {
         pump_abort,
         monitor,
@@ -5823,6 +6132,7 @@ async fn start_share_with_capture_source(
                 room_connection.clear_shared_window_title_for_generation(window_id, started_seq)
             })
             .await;
+            clear_region_warning_after_share_end(app, state, window_id, Some(started_seq));
             if !share_generation.is_current() {
                 log::warn!(
                     "session: start_share(window {window_id}) abandoned -- the room generation changed before activation"
@@ -5847,6 +6157,9 @@ async fn start_share_with_capture_source(
     if let Some(demote_id) = window_id_to_demote {
         apply_quality(state, demote_id, ShareQuality::Reduced).await;
     }
+    // A stream may have started or ended while this capture was starting; a
+    // filter already in the right state is left alone.
+    crate::streaming::streamer_mode::reapply_capture_exclusion(state).await;
 
     // SPEC.md §4.2's global-shortcut target: record this as "the last window
     // toggled," so the shortcut has something to act on -- see
@@ -5868,7 +6181,8 @@ async fn start_share_with_capture_source(
 /// Outside-display warning lifecycle for macOS region shares (parity with
 /// Windows `session_stub::sync_region_warning`): classify the selector
 /// against its latched display, persist the state, and emit `region-warning`
-/// with the selector's native label only on transitions. The frontend banner
+/// with the selector's native label on every transition, in both directions,
+/// so the banner clears once the selector is back inside. The frontend banner
 /// routes by that label because capture tokens diverge from selector numbers.
 fn sync_region_outside_display(
     app: &tauri::AppHandle,
@@ -5885,19 +6199,9 @@ fn sync_region_outside_display(
     else {
         return;
     };
-    if *last == Some(outside) {
+    let Some(outside) = record_region_outside_display(window_id, outside, last) else {
         return;
-    }
-    // Persist first so other consumers (metadata/replay gates) see it even if
-    // the emit fails; the registry dedupes no-op writes.
-    let changed = crate::region_window::set_outside_display(window_id, outside);
-    if changed.is_none() && last.is_none() {
-        return;
-    }
-    *last = Some(outside);
-    if !changed.unwrap_or(false) {
-        return;
-    }
+    };
     let payload = serde_json::json!({
         "windowId": window_id,
         "selectorLabel": crate::region_window::selector_label_from_title(&source.title),
@@ -5906,6 +6210,57 @@ fn sync_region_outside_display(
     if let Err(error) = app.emit("region-warning", payload) {
         log::warn!("session: region warning emit failed for {window_id}: {error}");
     }
+}
+
+/// Persist the classified outside-display state, then return it when it is a
+/// transition this pump has not emitted yet. The emit decision follows the
+/// pump's own `last`, not the registry write's return value: that value is
+/// the new state (`Some(false)` on return), not a "changed" flag.
+fn record_region_outside_display(
+    window_id: u32,
+    outside: bool,
+    last: &mut Option<bool>,
+) -> Option<bool> {
+    // Persist first so other consumers (metadata/replay gates) see it even if
+    // the emit fails; the registry dedupes no-op writes.
+    crate::region_window::set_outside_display(window_id, outside);
+    if *last == Some(outside) {
+        return None;
+    }
+    *last = Some(outside);
+    Some(outside)
+}
+
+/// Live stream (client mode): a copy of a frame this share just published,
+/// for the stream's tap. The copy is made only when this share is the live
+/// one, at the share's own cadence.
+fn offer_live_stream_frame(window_id: u32, frame: &crate::capture::CapturedFrame) {
+    use crate::capture::CapturedFramePayload;
+    use crate::streaming::macos_encode::PixelBuffer;
+    static FAILED_COPIES: AtomicU64 = AtomicU64::new(0);
+    crate::streaming::tap::offer_frame(window_id, frame.excludes_petal_windows, || {
+        let copy = match &frame.payload {
+            // SAFETY: `frame` keeps its capture buffer alive for the copy.
+            CapturedFramePayload::Native { pixel_buffer } => unsafe { PixelBuffer::copy_of(pixel_buffer.as_ptr()) },
+            CapturedFramePayload::Nv12 { y, y_stride, uv, uv_stride } => {
+                PixelBuffer::from_nv12(y, *y_stride, uv, *uv_stride, frame.width, frame.height)
+            }
+            CapturedFramePayload::Bgra { data, bytes_per_row } => {
+                let bytes_per_row = u32::try_from(*bytes_per_row).unwrap_or(u32::MAX);
+                PixelBuffer::from_bgra(data, bytes_per_row, frame.width, frame.height)
+            }
+        };
+        match copy {
+            Ok(buffer) => Some(crate::streaming::tap::TapFrame { buffer, width: frame.width, height: frame.height }),
+            Err(error) => {
+                let failed = FAILED_COPIES.fetch_add(1, Ordering::Relaxed);
+                if failed % 300 == 0 {
+                    log::warn!("streaming: couldn't copy window {window_id}'s frame for the stream: {error}");
+                }
+                None
+            }
+        }
+    });
 }
 
 fn record_published_frame_timing(
@@ -6067,6 +6422,7 @@ fn spawn_share_pump(
             if wake == SharePumpWake::RejectedPushRetry {
                 if rejected_push_retry.take_due() {
                     let current = pump_published.lock_unpoisoned().clone();
+                    let capture_seq = dirty_rect_pump.parked_frame().map(|(frame, _)| frame.sequence);
                     let timing = dirty_rect_pump.parked_frame().and_then(|(frame, ts)| {
                         pump_capture_config
                             .with_current_region_frame(frame, || current.push_frame(frame, ts))
@@ -6079,6 +6435,9 @@ fn spawn_share_pump(
                         "retry",
                         timing,
                     );
+                    if let Some(capture_seq) = capture_seq {
+                        announce_input_frames(&pump_app, window_id, capture_seq, &current.sid().to_string(), timing);
+                    }
                     record_published_frame_timing(&pump_diagnostics, window_id, timing);
                     rejected_push_retry
                         .observe_push(timing.map(|t| t.source_accepted), Instant::now());
@@ -6174,6 +6533,9 @@ fn spawn_share_pump(
                         "idle_refresh",
                         timing,
                     );
+                    // The re-push also seeds a stream tap bound after the
+                    // content went static.
+                    offer_live_stream_frame(window_id, frame);
                     record_published_frame_timing(&pump_diagnostics, window_id, timing);
                     rejected_push_retry
                         .observe_push(timing.map(|t| t.source_accepted), Instant::now());
@@ -6347,6 +6709,7 @@ fn spawn_share_pump(
                                             timing.map(|t| t.source_accepted),
                                             Instant::now(),
                                         );
+                                        offer_live_stream_frame(window_id, parked);
                                         record_published_frame_timing(
                                             &pump_diagnostics,
                                             window_id,
@@ -6656,6 +7019,7 @@ fn spawn_share_pump(
             let Some((frame, ts)) = dirty_rect_pump.parked_frame() else {
                 continue;
             };
+            let capture_seq = frame.sequence;
             let Some(timing) = pump_capture_config
                 .with_current_region_frame(frame, || current.push_frame(frame, ts))
             else {
@@ -6665,6 +7029,7 @@ fn spawn_share_pump(
                 );
                 continue;
             };
+            offer_live_stream_frame(window_id, frame);
             if let Some(generation) = frame.region_generation {
                 let pushed_so_far = pump_pushed_frames_for_task.load(Ordering::Relaxed);
                 if pushed_so_far == 0 || pushed_so_far % 120 == 0 {
@@ -6682,6 +7047,7 @@ fn spawn_share_pump(
                 "raw",
                 timing,
             );
+            announce_input_frames(&pump_app, window_id, capture_seq, &current.sid().to_string(), timing);
             rejected_push_retry.observe_push(timing.map(|t| t.source_accepted), Instant::now());
             record_published_frame_timing(&pump_diagnostics, window_id, timing);
             if !push_reached_source(timing) {
@@ -7622,12 +7988,17 @@ fn spawn_pump_failure_recovery(
                     log::warn!("session: failed to stop stale replacement capture: {error}");
                 }
             }
+            // After the awaited capture stop, like the stop wrapper: the aborted
+            // pump may still be finishing a tick on another worker (#586).
+            let ended_seq = Some(started_seq);
+            clear_region_warning_after_share_end(&app, state.inner(), window_id, ended_seq);
             return;
         }
 
         log::info!(
             "session: window {window_id} capture restarted in place after pump failure (seq {started_seq}, restart_generation {next_restart_generation})"
         );
+        crate::streaming::streamer_mode::reapply_capture_exclusion(state.inner()).await;
         crate::analytics::capture_restarted(crate::analytics::RestartOutcome::Recovered);
     });
 }
@@ -7781,7 +8152,48 @@ async fn stop_share_with_started_seq(
     )
     .await;
     reconcile_share_overlay_from_authority(app, state, window_id);
+    clear_region_warning_after_share_end(app, state, window_id, None);
     result
+}
+
+/// #586: once a region share's pump is gone it can no longer lower the
+/// "Move Petal View back onto its display" banner, so its teardown does.
+/// `ended_seq` is the torn-down generation (`None`: the window's last stopped
+/// one). Decided and emitted under `inner`, where pumps record their owner.
+fn clear_region_warning_after_share_end(
+    app: &tauri::AppHandle,
+    state: &SessionState,
+    window_id: u32,
+    ended_seq: Option<u64>,
+) {
+    use tauri::Emitter;
+
+    let guard = state.inner.lock_unpoisoned();
+    let ended_seq =
+        ended_seq.or_else(|| guard.last_stopped_share_seq.get(&window_id).copied());
+    let Some(payload) = ended_region_share_warning(&guard, window_id, ended_seq) else {
+        return;
+    };
+    if let Err(error) = app.emit("region-warning", payload) {
+        log::warn!("session: region warning clear failed for {window_id}: {error}");
+    }
+    drop(guard);
+}
+
+/// Only the generation whose pump last ran may lower the banner, and only
+/// while no share of the window is active.
+fn ended_region_share_warning(
+    guard: &SessionInner,
+    window_id: u32,
+    ended_seq: Option<u64>,
+) -> Option<serde_json::Value> {
+    if ended_seq.is_none()
+        || guard.shares.contains_key(&window_id)
+        || guard.region_warning_pump_seq.get(&window_id).copied() != ended_seq
+    {
+        return None;
+    }
+    crate::region_window::end_share_outside_display(window_id)
 }
 
 pub(crate) fn reconcile_share_overlay_from_authority(
@@ -7879,6 +8291,9 @@ async fn stop_share_with_started_seq_inner(
         );
         return Ok(false);
     };
+    // A live stream on this share falls back to its slate until the sharer
+    // resumes it, even if this same window is shared again.
+    crate::streaming::tap::share_ended(window_id);
     if let Some(room_connection) = room_connection_at_removal.as_ref() {
         let app = app.clone();
         let room_connection = room_connection.clone();
@@ -8743,10 +9158,13 @@ async fn apply_quality(state: &SessionState, window_id: u32, quality: ShareQuali
         let (target_width, target_height, _) =
             capture_config.capture_size_for_resolution(share.resolution);
         let current_quality = current.quality();
+        // A live stream is live demand too: its share keeps the full cadence
+        // when it loses focus.
         let mut target_quality = effective_share_quality(
             quality,
             crate::remote_control::window_has_active_controller(window_id)
-                || has_passive_viewer_demand(&guard, window_id),
+                || has_passive_viewer_demand(&guard, window_id)
+                || crate::streaming::tap::is_live_window(window_id),
         );
         // Interaction-burst subscription floor (#290 step 5): while remote
         // typing/wheel/drag input has landed on this window within the last
@@ -9070,6 +9488,42 @@ pub async fn reconcile_quality_for_window(state: &SessionState, window_id: u32) 
         }
     };
     apply_quality(state, window_id, target_quality).await;
+}
+
+/// Streamer mode (this computer is live): every whole-display share drops
+/// Petal's own windows from its capture, or gets them back. Region shares
+/// already exclude them; window shares never contain them.
+/// Rebuild every whole-display share with or without Petal's windows; the
+/// shares whose filter couldn't be updated are returned.
+pub async fn apply_streamer_capture_exclusion(state: &SessionState, excluded: bool) -> Vec<u32> {
+    let mut failed = Vec::new();
+    let configs: Vec<(u32, crate::capture::WindowCaptureConfig)> = {
+        let guard = state.inner.lock_unpoisoned();
+        guard
+            .shares
+            .iter()
+            .filter(|(_, share)| share.source_kind == crate::transport::publisher::SharedSourceKind::Display)
+            .map(|(window_id, share)| (*window_id, share.capture.configuration_handle()))
+            .collect()
+    };
+    for (window_id, config) in configs {
+        match tokio::task::spawn_blocking(move || config.set_display_own_windows_excluded(excluded)).await {
+            Ok(Ok(true)) => log::info!(
+                "streaming: display share {window_id} {} Petal's windows",
+                if excluded { "now excludes" } else { "includes again" }
+            ),
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => {
+                log::warn!("streaming: couldn't update display share {window_id}'s filter: {error}");
+                failed.push(window_id);
+            }
+            Err(error) => {
+                log::warn!("streaming: display share {window_id} filter task failed: {error}");
+                failed.push(window_id);
+            }
+        }
+    }
+    failed
 }
 
 async fn retry_post_wake_software_encoder_fallback(
@@ -10442,6 +10896,236 @@ mod tests {
         }
     }
 
+    // -- #274: bounded media_publish with adopt-before-republish -----------
+
+    mod bounded_media_publish {
+        use super::super::{
+            publish_media_bounded_adopt_or_republish, RoomConnectionError,
+            SHARE_MEDIA_PUBLISH_ADOPT_GRACE, SHARE_MEDIA_PUBLISH_BUDGET,
+        };
+        use livekit::ConnectionState;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        #[tokio::test(start_paused = true)]
+        async fn fast_publish_returns_within_budget_without_retrying() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            Ok(if n == 0 { "first" } else { "retry" })
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            assert!(cleaned.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn adopts_late_initial_publish_and_cleans_up_slower_duplicate() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Finishes 1s after the 12s budget (at t=13s).
+                                tokio::time::sleep(SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(1))
+                                    .await;
+                                Ok("first")
+                            } else {
+                                // Finishes 3s after retry starts (at t=15s).
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            // Advance past t=15s so the detached cleanup task receives the slower retry.
+            tokio::time::advance(Duration::from_secs(4)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(*cleaned.lock().unwrap(), vec!["retry"]);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn uses_republish_when_initial_hangs_and_cleans_up_late_initial_track() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Resolves way late (at t=30s).
+                                tokio::time::sleep(Duration::from_secs(30)).await;
+                                Ok("first")
+                            } else {
+                                // Retry succeeds promptly (at t=13s).
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "retry");
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            tokio::time::advance(Duration::from_secs(25)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(*cleaned.lock().unwrap(), vec!["first"]);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn waits_for_reconnect_before_republishing_and_adopts_if_initial_finishes() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let started = tokio::time::Instant::now();
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            if n == 0 {
+                                // Finishes at t=14s while the room is still Reconnecting.
+                                tokio::time::sleep(SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(2))
+                                    .await;
+                                Ok("first")
+                            } else {
+                                Ok("retry")
+                            }
+                        }
+                    }
+                },
+                move || {
+                    if started.elapsed() < SHARE_MEDIA_PUBLISH_BUDGET + Duration::from_secs(5) {
+                        ConnectionState::Reconnecting
+                    } else {
+                        ConnectionState::Connected
+                    }
+                },
+                |_: &'static str| async {},
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), "first");
+            // Adopted during reconnect wait without even needing a second publish.
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn times_out_cleanly_at_total_budget_and_cleans_up_late_stragglers() {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let cleaned = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let started = tokio::time::Instant::now();
+            let result = publish_media_bounded_adopt_or_republish(
+                42,
+                {
+                    let attempts = attempts.clone();
+                    move || {
+                        let n = attempts.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                            Ok(if n == 0 { "first" } else { "retry" })
+                        }
+                    }
+                },
+                || ConnectionState::Connected,
+                {
+                    let cleaned = cleaned.clone();
+                    move |dup| {
+                        let cleaned = cleaned.clone();
+                        async move {
+                            cleaned.lock().unwrap().push(dup);
+                        }
+                    }
+                },
+                SHARE_MEDIA_PUBLISH_BUDGET,
+                SHARE_MEDIA_PUBLISH_ADOPT_GRACE,
+            )
+            .await;
+
+            assert!(matches!(
+                result,
+                Err(RoomConnectionError::PublishTimedOut(d))
+                    if d == SHARE_MEDIA_PUBLISH_BUDGET + SHARE_MEDIA_PUBLISH_ADOPT_GRACE
+            ));
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+            assert!(
+                started.elapsed() <= SHARE_MEDIA_PUBLISH_BUDGET + SHARE_MEDIA_PUBLISH_ADOPT_GRACE + Duration::from_millis(200)
+            );
+            // Both hung tasks eventually resolve and get unpublished cleanly.
+            tokio::time::advance(Duration::from_secs(65)).await;
+            tokio::task::yield_now().await;
+            let mut got = cleaned.lock().unwrap().clone();
+            got.sort();
+            assert_eq!(got, vec!["first", "retry"]);
+        }
+    }
+
     /// #171: the ONE screen status that must never reach the abort-and-recover
     /// path is OffScreen. Every other status (including NotShared, which the
     /// recovery path already rejects as stale) recovers as before.
@@ -11562,6 +12246,126 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
             .map(|(body, _)| body)
             .expect("inner teardown must precede wake restart");
         assert!(!inner.contains("reconcile_share_overlay_from_authority"));
+    }
+
+    #[test]
+    fn ended_region_share_clears_outside_display_and_hides_the_banner() {
+        // #586: a region share stopped while Petal View was off its display
+        // left the banner up. The torn-down generation lowers it and clears
+        // the registry, unless a newer generation's pump owns the banner.
+        let token = 0x0586_0001;
+        crate::region_window::register(crate::region_window::RegionWindowSource::new(
+            token,
+            1,
+            "Petal View #5861".to_string(),
+            crate::region_window::RegionRect::new(0.0, 0.0, 100.0, 100.0),
+        ));
+        let outside = || crate::region_window::resolve(token).map(|s| s.outside_display);
+        let raise = || crate::region_window::set_outside_display(token, true);
+        let hidden = Some(serde_json::json!({
+            "windowId": token,
+            "selectorLabel": "region-window-5861",
+            "outsideDisplay": false,
+        }));
+        let state = SessionState::default();
+        let mut guard = state.inner.lock_unpoisoned();
+
+        raise();
+        let no_generation = ended_region_share_warning(&guard, token, None);
+        // Share 7 spawned its pump, raised the banner, then was stopped.
+        guard.region_warning_pump_seq.insert(token, 7);
+        let ended = ended_region_share_warning(&guard, token, Some(7));
+        let outside_after_end = outside();
+
+        // Re-share 8 spawned its pump (which may have raised the banner)
+        // before stop 7 got here: 7 must leave it, 8's teardown lowers it.
+        raise();
+        guard.region_warning_pump_seq.insert(token, 8);
+        let overtaken = ended_region_share_warning(&guard, token, Some(7));
+        let outside_after_overtaken = outside();
+        let newer_torn_down = ended_region_share_warning(&guard, token, Some(8));
+        drop(guard);
+        crate::region_window::unregister(token);
+        let unregistered =
+            ended_region_share_warning(&state.inner.lock_unpoisoned(), token, Some(8));
+
+        assert_eq!(no_generation, None, "no torn-down generation, nothing to clear");
+        assert_eq!(ended, hidden);
+        assert_eq!(outside_after_end, Some(false), "the next share must start from inside");
+        assert_eq!(overtaken, None, "a newer generation owns the banner");
+        assert_eq!(outside_after_overtaken, Some(true));
+        assert_eq!(newer_torn_down, hidden);
+        assert_eq!(unregistered, None, "an unregistered (non-region) source emits nothing");
+    }
+
+    #[test]
+    fn every_stop_share_exit_clears_the_region_warning() {
+        // Source-level like #872's guard above: every stop path (user stop,
+        // capture failure, window gone, leave_room, wake restart, reconnect
+        // terminal) exits through this one wrapper, which needs an AppHandle.
+        let full = include_str!("share.rs");
+        let source = full
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .map(|(prod, _)| prod)
+            .expect("share.rs must keep its test module in one #[cfg(test)] block");
+        let wrapper = source
+            .split_once("async fn stop_share_with_started_seq(")
+            .and_then(|(_, rest)| rest.split_once("async fn stop_share_with_started_seq_inner("))
+            .map(|(body, _)| body)
+            .expect("single-exit wrapper must directly precede the inner teardown");
+        let inner_call = wrapper
+            .find("let result = stop_share_with_started_seq_inner(")
+            .expect("wrapper must await the inner teardown into result");
+        let clear = wrapper
+            .find("\n    clear_region_warning_after_share_end(app, state, window_id, None);")
+            .expect("wrapper must clear the region warning unconditionally at function scope");
+        let final_result = wrapper
+            .find("\n    result\n")
+            .expect("wrapper must return the saved inner result");
+        assert!(inner_call < clear && clear < final_result);
+        assert!(!wrapper[inner_call..clear].contains('?'));
+        let emit = wrapper
+            .split_once("fn clear_region_warning_after_share_end(")
+            .map(|(_, body)| body)
+            .expect("clear helper follows the wrapper");
+        assert!(emit.contains("let guard = state.inner.lock_unpoisoned();"));
+        assert!(emit.contains("ended_region_share_warning(&guard, window_id, ended_seq)"));
+        assert!(emit.contains("app.emit(\"region-warning\", payload)"));
+    }
+
+    #[test]
+    fn region_warning_owner_is_recorded_before_any_pump_and_failed_teardowns_clear() {
+        // #586: a pump can raise the banner before its share is committed, so
+        // start records the owner before spawning, and the uncommitted
+        // teardowns (refused activation, stale pump recovery) lower it too.
+        let full = include_str!("share.rs");
+        let source = full
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .map(|(prod, _)| prod)
+            .expect("share.rs must keep its test module in one #[cfg(test)] block");
+        assert_eq!(source.matches("spawn_share_pump(").count(), 3, "definition + two spawns");
+        let start = source
+            .split_once("async fn start_share_with_capture_source(")
+            .map(|(_, rest)| rest)
+            .expect("start_share body");
+        let owner = start
+            .find(".region_warning_pump_seq\n        .insert(window_id, started_seq);")
+            .expect("start records the banner owner");
+        assert!(owner < start.find("spawn_share_pump(").expect("start spawns a pump"));
+        assert_eq!(
+            source
+                .matches("clear_region_warning_after_share_end(app, state, window_id, Some(started_seq));")
+                .count(),
+            1,
+            "refused activation lowers its own banner"
+        );
+        assert_eq!(
+            source
+                .matches("clear_region_warning_after_share_end(&app, state.inner(), window_id, ended_seq);")
+                .count(),
+            1,
+            "a discarded pump-recovery replacement lowers its own banner"
+        );
     }
 
     #[test]
@@ -13966,6 +14770,7 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
             dirty_rects_known: true,
             lock_copy_ms: 0.25,
             region_generation: None,
+            excludes_petal_windows: true,
         }
     }
 
@@ -14012,6 +14817,7 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
             dirty_rects_known: true,
             lock_copy_ms: 0.25,
             region_generation: None,
+            excludes_petal_windows: true,
         }
     }
 
@@ -14038,6 +14844,7 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
             dirty_rects_known: true,
             lock_copy_ms: 0.25,
             region_generation: None,
+            excludes_petal_windows: true,
         }
     }
 
@@ -14068,6 +14875,7 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
             dirty_rects_known: true,
             lock_copy_ms: 0.0,
             region_generation: None,
+            excludes_petal_windows: true,
         }
     }
 
@@ -14999,6 +15807,7 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
                 dirty_rects_known: true,
                 lock_copy_ms: 0.25,
                 region_generation: None,
+                excludes_petal_windows: true,
             }
         };
 
@@ -15194,6 +16003,51 @@ vm_resident_mb=n/a vm_mapped_dirty_mb=n/a vm_top=n/a vm_other_tag=n/a"
     fn interaction_snapshot_coalesces_an_already_handled_epoch() {
         assert!(!interaction_snapshot_decision(4, 4, 0, 10_000));
         assert!(interaction_snapshot_decision(5, 4, 0, 10_000));
+    }
+
+    fn register_region_outside_test_source(token: u32) {
+        crate::region_window::register(crate::region_window::RegionWindowSource::new(
+            token,
+            1,
+            format!("Petal View {token}"),
+            crate::region_window::RegionRect::new(0.0, 0.0, 100.0, 100.0),
+        ));
+    }
+
+    #[test]
+    fn region_outside_display_emits_the_return_inside_as_well_as_leaving() {
+        let token = 0x0583_0001;
+        register_region_outside_test_source(token);
+        let mut last = None;
+        let mut sequence = Vec::new();
+        for outside in [false, true, true, false, false, true] {
+            sequence.push(record_region_outside_display(token, outside, &mut last));
+            assert_eq!(
+                crate::region_window::resolve(token).map(|source| source.outside_display),
+                Some(outside),
+                "the registry holds the classified state before any emit"
+            );
+        }
+        crate::region_window::unregister(token);
+        assert_eq!(
+            sequence,
+            [Some(false), Some(true), None, Some(false), None, Some(true)],
+            "every transition emits once, including back inside; repeats stay quiet"
+        );
+    }
+
+    #[test]
+    fn region_outside_display_fresh_pump_emits_state_the_registry_already_holds() {
+        // A selector re-registered for a new share keeps the previous share's
+        // outside flag, so the new pump must still tell its banner.
+        let token = 0x0583_0002;
+        register_region_outside_test_source(token);
+        crate::region_window::set_outside_display(token, true);
+        let mut last = None;
+        let first = record_region_outside_display(token, true, &mut last);
+        let back = record_region_outside_display(token, false, &mut last);
+        crate::region_window::unregister(token);
+        assert_eq!((first, back), (Some(true), Some(false)));
     }
 
     // -- Interaction-burst policy (#290 step 5) --------------------------
