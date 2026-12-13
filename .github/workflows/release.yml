@@ -91,6 +91,7 @@
 #   TAURI_SIGNING_PRIVATE_KEY    contents of ~/.tauri/petal-updater.key (minisign)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password ("" if the key has none)
 #   BLOB_READ_WRITE_TOKEN        Vercel Blob store RW token (same store the backend reads)
+#   SENTRY_AUTH_TOKEN            owner-provisioned project:releases token for petal-desktop
 name: Release
 
 on:
@@ -134,6 +135,9 @@ concurrency:
 # just publish to Vercel Blob (#671 item 8). Was `read`.
 permissions:
   contents: write
+
+env:
+  SENTRY_CLI_VERSION: '2.58.2'
 
 jobs:
   # Ask Apple whether the notarization credentials work BEFORE spending a
@@ -315,6 +319,7 @@ jobs:
       - name: Build Windows NSIS + updater artifacts
         working-directory: apps/desktop
         env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           PETAL_SENTRY_DSN: ${{ secrets.PETAL_SENTRY_DSN }}
@@ -382,6 +387,7 @@ jobs:
           # top-level .exe cargo produced for the x86_64-pc-windows-msvc target.
           $stubMachine = Get-PeMachine $installer.FullName
           $releaseDir = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release'
+          "executable=$(Join-Path $releaseDir 'desktop.exe')" >> $env:GITHUB_OUTPUT
           $appBinaries = @(Get-ChildItem -LiteralPath $releaseDir -Filter '*.exe' -File)
           if ($appBinaries.Count -lt 1) {
             throw "No app binary found in $releaseDir to verify the payload architecture"
@@ -414,6 +420,25 @@ jobs:
           - Authenticode: **NotSigned** (intentional for now; SmartScreen may warn)
           - Tauri updater signature: present
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Install Sentry CLI
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/sentry" --ignore-scripts "@sentry/cli-win32-x64@$env:SENTRY_CLI_VERSION"
+          "$env:RUNNER_TEMP/sentry/node_modules/@sentry/cli-win32-x64/bin" >> $env:GITHUB_PATH
+
+      - name: Check Windows debug identifiers and symbols
+        env:
+          EXE: ${{ steps.verify-windows.outputs.executable }}
+        run: node scripts/upload-desktop-symbols.mjs windows "$env:EXE"
+
+      - name: Upload Windows symbols to Sentry
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        continue-on-error: true
+        env:
+          EXE: ${{ steps.verify-windows.outputs.executable }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: node scripts/upload-desktop-symbols.mjs windows "$env:EXE" --upload
 
       - name: Upload Windows release artifact
         uses: actions/upload-artifact@v7
@@ -786,7 +811,42 @@ jobs:
           spctl -a -vvv -t open --context context:primary-signature "$DMG"
 
       - name: Verify pre-publish release guards
-        run: bash scripts/verify-universal-app.sh apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Petal.app
+        id: verify-macos
+        env:
+          APP: ${{ github.workspace }}/apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Petal.app
+        run: |
+          set -euo pipefail
+          bash scripts/verify-universal-app.sh "$APP"
+          name="$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")"
+          [[ -n "$name" && "$name" != */* && -x "$APP/Contents/MacOS/$name" ]]
+          echo "executable=$APP/Contents/MacOS/$name" >> "$GITHUB_OUTPUT"
+
+      - name: Install Sentry CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sentry" --ignore-scripts "@sentry/cli-darwin@$SENTRY_CLI_VERSION"
+          echo "$RUNNER_TEMP/sentry/node_modules/@sentry/cli-darwin/bin" >> "$GITHUB_PATH"
+
+      - name: Check universal macOS debug identifiers and symbols
+        env:
+          EXE: ${{ steps.verify-macos.outputs.executable }}
+        run: |
+          set -euo pipefail
+          node scripts/upload-desktop-symbols.mjs macos "$EXE"
+          # A stripped slice can still report a symbol table containing only the Mach-O header.
+          for arch in arm64 x86_64; do
+            nm -arch "$arch" -U "$EXE" | grep -E ' [tT] .*desktop_lib' >/dev/null || {
+              echo "::error::Missing desktop_lib function names in $arch"
+              exit 1
+            }
+          done
+
+      - name: Upload macOS symbols to Sentry
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        continue-on-error: true
+        env:
+          EXE: ${{ steps.verify-macos.outputs.executable }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: node scripts/upload-desktop-symbols.mjs macos "$EXE" --upload
 
       - name: Release smoke gate (static artifacts)
         env:
