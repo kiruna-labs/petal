@@ -23,28 +23,28 @@
     "release:smoke": "bash ../../scripts/release-smoke.sh"
   },
   "dependencies": {
-    "@fontsource/albert-sans": "^5.3.0",
-    "@fontsource/fredoka": "^5.3.0",
-    "@fontsource/jetbrains-mono": "^5.3.0",
-    "@tauri-apps/api": "~2.12.4",
+    "@fontsource/albert-sans": "^5.3.1",
+    "@fontsource/fredoka": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2",
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-process": "^2",
     "@tauri-apps/plugin-updater": "^2",
     "@userdispatch/sdk": "^1.0.1",
-    "livekit-client": "^2.26.2"
+    "livekit-client": "^2.26.3"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@tauri-apps/cli": "~2.12.4",
-    "playwright": "^1.65.2",
+    "@tauri-apps/cli": "~2.13.0",
+    "playwright": "^1.66.0",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "allowScripts": {
     "esbuild@0.25.12": true,
