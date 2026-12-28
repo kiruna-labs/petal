@@ -269,6 +269,39 @@ pub enum SentryDiagnosticEvent {
     /// first time, `hardware_probe_failed` once its one hardware probe wedged).
     EncoderSoftwareFallback(EncoderWedgeDiagnostic),
     DegenerateFrameSkipped(DegenerateFrameDiagnostic),
+    RemoteControlLatencyDegraded(RemoteControlLatencyDegradedDiagnostic),
+}
+
+/// #376: one remote-control latency interval crossed #369's degraded line
+/// (`photon_ms_p95 > 400` or `input_stall_count >= 5`). Closed tags only;
+/// the numbers themselves live in PostHog's `remote_control_latency_summary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteControlLatencyDegradedDiagnostic {
+    pub(crate) role: crate::rc_latency_telemetry::RcRole,
+    pub(crate) dominant_stage: Option<crate::rc_latency_telemetry::Stage>,
+    pub(crate) same_edge: &'static str,
+    pub(crate) ice_candidate_type: &'static str,
+}
+
+impl RemoteControlLatencyDegradedDiagnostic {
+    pub(crate) fn from_summary(summary: &crate::rc_latency_telemetry::Summary) -> Self {
+        use crate::rc_latency_telemetry::{summary_dimension_or_unknown, Dimension};
+        // Re-borrow each value from the closed allowed-value list so the tag
+        // is `&'static` and can never carry a producer-supplied string.
+        let closed = |dimension: Dimension| {
+            let value = summary_dimension_or_unknown(summary, dimension);
+            dimension
+                .allowed_values()
+                .and_then(|allowed| allowed.iter().find(|v| **v == value).copied())
+                .unwrap_or("unknown")
+        };
+        Self {
+            role: summary.role,
+            dominant_stage: summary.dominant_stage(),
+            same_edge: closed(Dimension::SameEdge),
+            ice_candidate_type: closed(Dimension::IceCandidateType),
+        }
+    }
 }
 
 /// A frame too small for libwebrtc's adapter to size without hitting a fatal
@@ -823,7 +856,7 @@ diagnostic_enum!(SinceLastFrameBucketTag {
 
 const SENTRY_DIAGNOSTIC_SCHEMA_VERSION: &str = "1";
 const SENTRY_DIAGNOSTIC_INTERVAL: Duration = Duration::from_secs(60);
-const DIAGNOSTIC_EVENT_NAMES: [&str; 24] = [
+const DIAGNOSTIC_EVENT_NAMES: [&str; 25] = [
     "capture-layout-invalid",
     "camera-health",
     "camera-size-mismatch-recovery",
@@ -848,6 +881,7 @@ const DIAGNOSTIC_EVENT_NAMES: [&str; 24] = [
     "encoder-wedge-exhausted",
     "encoder-software-fallback",
     "degenerate-frame-skipped",
+    "remote-control-latency-degraded",
 ];
 const DIAGNOSTIC_TAGS: &[&str] = &[
     "event_name",
@@ -900,7 +934,19 @@ const DIAGNOSTIC_TAGS: &[&str] = &[
     "previous_build",
     "capture_occlusion",
     "occluded_by_petal",
+    "rc_role",
+    "rc_dominant_stage",
+    "rc_same_edge",
+    "rc_ice_candidate_type",
     "dedup_count_bucket",
+];
+/// #376: set only by `remote-control-latency-degraded`; every other
+/// diagnostic reports them `not_applicable` (fail-closed tag count).
+const RC_LATENCY_TAGS: &[&str] = &[
+    "rc_role",
+    "rc_dominant_stage",
+    "rc_same_edge",
+    "rc_ice_candidate_type",
 ];
 
 const CAPTURE_LAYOUT_MESSAGE_TAGS: &[&str] = &[
@@ -952,6 +998,7 @@ const CAPTURE_RAW_STALLED_MESSAGE_TAGS: &[&str] = &[
 const ENCODER_WEDGE_MESSAGE_TAGS: &[&str] = &["session_role", "recovery_action"];
 const DEGENERATE_FRAME_MESSAGE_TAGS: &[&str] =
     &["session_role", "capture_geometry", "configured_geometry", "degenerate_axis"];
+const REMOTE_CONTROL_LATENCY_DEGRADED_MESSAGE_TAGS: &[&str] = RC_LATENCY_TAGS;
 const CAMERA_SIZE_MISMATCH_MESSAGE_TAGS: &[&str] = &[
     "session_role",
     "camera_direction",
@@ -1000,6 +1047,7 @@ fn diagnostic_message_tags(event_name: &str) -> Option<&'static [&'static str]> 
             Some(ENCODER_WEDGE_MESSAGE_TAGS)
         }
         "degenerate-frame-skipped" => Some(DEGENERATE_FRAME_MESSAGE_TAGS),
+        "remote-control-latency-degraded" => Some(REMOTE_CONTROL_LATENCY_DEGRADED_MESSAGE_TAGS),
         _ => None,
     }
 }
@@ -1353,6 +1401,7 @@ impl SentryDiagnosticEvent {
             Self::EncoderWedgeExhausted(_) => "encoder-wedge-exhausted",
             Self::EncoderSoftwareFallback(_) => "encoder-software-fallback",
             Self::DegenerateFrameSkipped(_) => "degenerate-frame-skipped",
+            Self::RemoteControlLatencyDegraded(_) => "remote-control-latency-degraded",
         }
     }
 }
@@ -2188,8 +2237,41 @@ pub(crate) fn build_sentry_diagnostic_event(
             insert("configured_geometry", value.published_geometry.tag());
             insert("degenerate_axis", value.axis.tag());
         }
+        SentryDiagnosticEvent::RemoteControlLatencyDegraded(value) => {
+            for key in DIAGNOSTIC_TAGS {
+                if !matches!(
+                    *key,
+                    "event_name"
+                        | "schema_version"
+                        | "build_version"
+                        | "os_version"
+                        | "architecture"
+                        | "rc_role"
+                        | "rc_dominant_stage"
+                        | "rc_same_edge"
+                        | "rc_ice_candidate_type"
+                        | "dedup_count_bucket"
+                ) {
+                    insert(*key, "not_applicable");
+                }
+            }
+            insert("rc_role", value.role.key());
+            insert(
+                "rc_dominant_stage",
+                value
+                    .dominant_stage
+                    .map(crate::rc_latency_telemetry::Stage::key)
+                    .unwrap_or("none"),
+            );
+            insert("rc_same_edge", value.same_edge);
+            insert("rc_ice_candidate_type", value.ice_candidate_type);
+        }
     }
     insert("dedup_count_bucket", dedup_count_bucket);
+    for key in RC_LATENCY_TAGS {
+        tags.entry((*key).into())
+            .or_insert_with(|| "not_applicable".into());
+    }
     let message = diagnostic_message(&tags);
     let fingerprint = diagnostic_fingerprint(&tags);
     debug_assert_eq!(
@@ -6609,6 +6691,18 @@ fn valid_diagnostic_tag(key: &str, value: &str) -> bool {
         "since_last_frame_bucket" => matches!(
             value,
             "under_1m" | "1_5m" | "5_15m" | "over_15m" | "not_applicable"
+        ),
+        "rc_role" => matches!(value, "host" | "controller" | "not_applicable"),
+        "rc_dominant_stage" => {
+            matches!(value, "none" | "not_applicable")
+                || crate::rc_latency_telemetry::Stage::ALL
+                    .iter()
+                    .any(|stage| stage.key() == value)
+        }
+        "rc_same_edge" => matches!(value, "true" | "false" | "unknown" | "not_applicable"),
+        "rc_ice_candidate_type" => matches!(
+            value,
+            "host" | "srflx" | "prflx" | "relay" | "unknown" | "not_applicable"
         ),
         _ => false,
     }
@@ -11252,6 +11346,126 @@ mod tests {
         );
         assert!(valid_sentry_diagnostic_event(&event));
         assert!(scrub_event_for_sentry(event).is_some());
+    }
+
+    fn degraded_rc_summary(
+        photon_p95: u32,
+        stalls: u64,
+    ) -> crate::rc_latency_telemetry::Summary {
+        use crate::rc_latency_telemetry::{
+            Counter, Dimension, HistogramStats, RcRole, Stage, Summary,
+        };
+        let stats = |p50, p95| HistogramStats {
+            p50,
+            p95,
+            max: p95,
+            n: 30,
+        };
+        Summary {
+            role: RcRole::Controller,
+            rc_session_id: "c".repeat(32),
+            interval_s: 60,
+            is_final: false,
+            stages: vec![
+                (Stage::InputLegMs, stats(9, 20)),
+                (Stage::JbDelayMs, stats(70, 90)),
+                (Stage::PhotonMs, stats(250, photon_p95)),
+            ],
+            counters: vec![(Counter::InputStallCount, stalls)],
+            max_counters: vec![],
+            dimensions: vec![
+                (Dimension::SameEdge, "false".to_string()),
+                (Dimension::IceCandidateType, "relay".to_string()),
+            ],
+        }
+    }
+
+    /// #376: the degraded diagnostic carries only closed tags, survives the
+    /// real before_send validator, rejects open-ended injection, and is
+    /// rate-limited like every other class.
+    #[test]
+    fn remote_control_latency_degraded_is_closed_valid_and_rate_limited() {
+        assert!(!degraded_rc_summary(400, 4).is_degraded());
+        let summary = degraded_rc_summary(401, 0);
+        assert!(summary.is_degraded());
+        let diagnostic = RemoteControlLatencyDegradedDiagnostic::from_summary(&summary);
+        let event = build_sentry_diagnostic_event(
+            SentryDiagnosticEvent::RemoteControlLatencyDegraded(diagnostic),
+            "1",
+        );
+        assert_eq!(event.tags.len(), DIAGNOSTIC_TAGS.len());
+        assert_eq!(
+            event.tags.get("event_name").map(String::as_str),
+            Some("remote-control-latency-degraded")
+        );
+        assert_eq!(
+            event.tags.get("rc_role").map(String::as_str),
+            Some("controller")
+        );
+        assert_eq!(
+            event.tags.get("rc_dominant_stage").map(String::as_str),
+            Some("jb_delay_ms")
+        );
+        assert_eq!(
+            event.tags.get("rc_same_edge").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(
+            event.tags.get("rc_ice_candidate_type").map(String::as_str),
+            Some("relay")
+        );
+        assert_eq!(
+            event.message.as_deref(),
+            Some(
+                "diagnostic: remote-control-latency-degraded rc_role=controller \
+                 rc_dominant_stage=jb_delay_ms rc_same_edge=false rc_ice_candidate_type=relay"
+            )
+        );
+        assert!(valid_sentry_diagnostic_event(&event));
+        assert!(scrub_event_for_sentry(event).is_some());
+
+        let mut bad = build_sentry_diagnostic_event(
+            SentryDiagnosticEvent::RemoteControlLatencyDegraded(diagnostic),
+            "1",
+        );
+        bad.tags
+            .insert("rc_dominant_stage".into(), "room-name".into());
+        assert!(
+            !valid_sentry_diagnostic_event(&bad),
+            "an open-ended stage value must be refused"
+        );
+
+        let mut limiter = DiagnosticRateLimiter::default();
+        let now = std::time::Instant::now();
+        assert!(limiter
+            .allow("remote-control-latency-degraded", now)
+            .is_some());
+        assert!(limiter
+            .allow(
+                "remote-control-latency-degraded",
+                now + Duration::from_secs(30)
+            )
+            .is_none());
+        assert!(limiter
+            .allow(
+                "remote-control-latency-degraded",
+                now + Duration::from_secs(61)
+            )
+            .is_some());
+
+        let other = build_sentry_diagnostic_event(
+            SentryDiagnosticEvent::DescriptorPressure(DescriptorPressureDiagnostic {
+                stage: DescriptorPressureStageTag::Exhausted,
+            }),
+            "1",
+        );
+        for key in RC_LATENCY_TAGS {
+            assert_eq!(
+                other.tags.get(*key).map(String::as_str),
+                Some("not_applicable")
+            );
+        }
+        assert!(valid_sentry_diagnostic_event(&other));
     }
 
     /// Every OTHER event must still carry `sharer_kind` (and its stall-only
