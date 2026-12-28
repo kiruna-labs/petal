@@ -359,6 +359,11 @@ floor in a thin wrapper to the top encoding (the one with the largest
 `max_bitrate`). `None` leaves the computed encodings untouched.
 `LocalVideoTrack::clear_publishing_min_bitrate` releases it again, which is the
 only way back to an unconstrained allocator once a floor has been applied.
+`LocalVideoTrack::set_publishing_bitrate_bounds` updates the single/top
+encoding's `max_bitrate` and optional `min_bitrate` (clamped to `max_bitrate`)
+atomically in one `sender.set_parameters` call, returning `Ok(false)` when
+nothing changed, so live camera ceiling + floor transitions avoid intermediate
+`min_bitrate > max_bitrate` rejections and double reconfiguration.
 
 ## Updating
 
