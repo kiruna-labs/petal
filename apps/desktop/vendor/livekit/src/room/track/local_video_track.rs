@@ -468,6 +468,53 @@ impl LocalVideoTrack {
         Ok(true)
     }
 
+    /// Update the live RTP sender's bitrate ceiling (`max_bitrate`) and
+    /// optional allocation floor (`min_bitrate`) in one `set_parameters` call,
+    /// returning whether anything changed.
+    ///
+    /// Targets the single/top encoding (the one with the largest `max_bitrate`,
+    /// matching `compute_video_encodings`) and clamps `min_bitrate` to
+    /// `max_bitrate` so libwebrtc never sees an invalid `min > max`
+    /// intermediate state or undergoes double reconfiguration.
+    pub fn set_publishing_bitrate_bounds(
+        &self,
+        max_bitrate: u64,
+        min_bitrate: Option<u64>,
+    ) -> RoomResult<bool> {
+        let transceiver = self.transceiver().ok_or_else(|| {
+            RoomError::Internal("cannot set bitrate bounds: no transceiver".into())
+        })?;
+        let sender = transceiver.sender();
+        let mut params = sender.parameters();
+
+        if params.encodings.is_empty() {
+            return Err(RoomError::Internal(
+                "cannot set bitrate bounds: sender has no encodings".into(),
+            ));
+        }
+
+        let target_max = Some(max_bitrate);
+        let target_min = min_bitrate.map(|bps| bps.min(max_bitrate));
+
+        let top = params
+            .encodings
+            .iter_mut()
+            .max_by_key(|encoding| encoding.max_bitrate.unwrap_or(0))
+            .expect("non-empty encodings checked above");
+
+        if top.max_bitrate == target_max && top.min_bitrate == target_min {
+            return Ok(false);
+        }
+
+        top.max_bitrate = target_max;
+        top.min_bitrate = target_min;
+
+        sender
+            .set_parameters(params)
+            .map_err(|e| RoomError::Internal(format!("failed to set sender parameters: {e}")))?;
+        Ok(true)
+    }
+
     /// Toggle simulcast encoding layers on/off based on subscriber demand.
     /// Used by dynacast: the SFU tells us which quality levels are needed,
     /// and we set `encoding.active` accordingly on the RTP sender.
