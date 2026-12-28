@@ -24,5 +24,12 @@
   },
   "devDependencies": {
     "starlight-links-validator": "^0.27.1"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
+    },
+    "domutils": "^4.1.0"
   }
 }
