@@ -48,6 +48,9 @@ node "$ROOT/scripts/test-bump-version.mjs"
 step "Release: publish-blob.mjs pure-logic unit tests (#671)"
 node "$ROOT/scripts/test-publish-blob-lib.mjs"
 
+step "Release: desktop symbol validation and upload (#531)"
+node --test "$ROOT/scripts/test-upload-desktop-symbols.mjs"
+
 step "Field logs: analyze-field-log.mjs unit tests (#76, #159)"
 node "$ROOT/scripts/test-analyze-field-log.mjs"
 
