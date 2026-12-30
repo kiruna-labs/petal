@@ -199,6 +199,8 @@ mod resilience_event;
 #[cfg(target_os = "macos")]
 mod resilience;
 mod shutdown;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod color_rows;
 pub mod video_color;
 // `rooms` (local room-metadata persistence, SPEC.md §4.6) is NOT macOS-only:
 // it's plain std/serde file I/O with no ScreenCaptureKit/LiveKit/AppKit

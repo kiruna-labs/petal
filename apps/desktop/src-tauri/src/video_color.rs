@@ -235,6 +235,66 @@ pub fn rgb_to_ycbcr_8bit(rgb: Rgb8, profile: VideoColorProfile) -> YCbCr8 {
     }
 }
 
+/// `i32` form of [`YcbcrCoeffs`] for the row kernels: `[r, g, b]` weights with
+/// [`crate::color_rows::FORWARD_SHIFT`] fractional bits.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ForwardRowCoeffs {
+    pub y: [i32; 3],
+    pub cb: [i32; 3],
+    pub cr: [i32; 3],
+    pub y_off: i32,
+}
+
+/// Derived from the reference table, so the two can never use different
+/// primaries. Chroma weights sum to exactly zero: grey stays at 128.
+pub(crate) fn forward_row_coeffs(profile: VideoColorProfile) -> ForwardRowCoeffs {
+    let c = ycbcr_coeffs(profile);
+    let q = |num: i64, den: i32| {
+        round_div(num << crate::color_rows::FORWARD_SHIFT, i64::from(den)) as i32
+    };
+    let (kr, kg, kb) = (i64::from(c.kr_q), i64::from(c.kg_q), i64::from(c.kb_q));
+    let y_num = i64::from(c.y_num);
+    let c_num = i64::from(c.c_num);
+    let cb_r = q(-c_num * kr, c.cb_den);
+    let cb_b = q(c_num * (65_536 - kb), c.cb_den);
+    let cr_r = q(c_num * (65_536 - kr), c.cr_den);
+    let cr_b = q(-c_num * kb, c.cr_den);
+    ForwardRowCoeffs {
+        y: [
+            q(y_num * kr, c.y_den),
+            q(y_num * kg, c.y_den),
+            q(y_num * kb, c.y_den),
+        ],
+        cb: [cb_r, -(cb_r + cb_b), cb_b],
+        cr: [cr_r, -(cr_r + cr_b), cr_b],
+        y_off: c.y_off,
+    }
+}
+
+/// `i32` form of [`YcbcrInverseCoeffs`] for the row kernels, with
+/// [`crate::color_rows::INVERSE_SHIFT`] fractional bits.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InverseRowCoeffs {
+    pub y_scale: i32,
+    pub cr_to_r: i32,
+    pub cb_to_b: i32,
+    pub cr_to_g: i32,
+    pub cb_to_g: i32,
+    pub y_off: i32,
+}
+
+pub(crate) fn inverse_row_coeffs(profile: VideoColorProfile) -> InverseRowCoeffs {
+    let c = ycbcr_inverse_coeffs(profile);
+    InverseRowCoeffs {
+        y_scale: c.y_scale as i32,
+        cr_to_r: c.cr_scale as i32,
+        cb_to_b: c.cb_scale as i32,
+        cr_to_g: round_div(c.kr_q * c.cr_scale, c.kg_q) as i32,
+        cb_to_g: round_div(c.kb_q * c.cb_scale, c.kg_q) as i32,
+        y_off: c.y_off as i32,
+    }
+}
+
 /// Integer fixed-point (Q16) coefficients for the inverse YCbCr→RGB
 /// conversion, the exact matrix/range partner of the forward [`YcbcrCoeffs`].
 ///
@@ -377,28 +437,16 @@ pub(crate) fn convert_i420_to_bgra(
     let bytes_per_row = width.checked_mul(4)?;
     let mut bgra = vec![0u8; bytes_per_row.checked_mul(height)?];
 
-    for py in 0..height {
+    let coeffs = inverse_row_coeffs(profile);
+    for (py, out) in bgra.chunks_exact_mut(bytes_per_row).enumerate() {
         let chroma_y = py / 2;
-        let y_row = py * y_stride;
-        let u_row = chroma_y * u_stride;
-        let v_row = chroma_y * v_stride;
-        let out_row = py * bytes_per_row;
-        for px in 0..width {
-            let chroma_x = px / 2;
-            let rgb = ycbcr_to_rgb_8bit(
-                YCbCr8 {
-                    y: y[y_row + px],
-                    cb: u[u_row + chroma_x],
-                    cr: v[v_row + chroma_x],
-                },
-                profile,
-            );
-            let out = out_row + (px * 4);
-            bgra[out] = rgb.b;
-            bgra[out + 1] = rgb.g;
-            bgra[out + 2] = rgb.r;
-            bgra[out + 3] = 0xff;
-        }
+        crate::color_rows::i420_row_to_bgra(
+            &y[py * y_stride..][..width],
+            &u[chroma_y * u_stride..][..chroma_width],
+            &v[chroma_y * v_stride..][..chroma_width],
+            out,
+            &coeffs,
+        );
     }
 
     Some(bgra)

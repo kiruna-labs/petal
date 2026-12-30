@@ -61,6 +61,7 @@
 use super::native_subscription::NativeSubscriptionCoordinator;
 use crate::logging::EncoderWedgeActionTag;
 use crate::sync_ext::MutexExt;
+use crate::color_rows;
 use crate::video_color::{self, VideoColorProfile};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -5335,48 +5336,47 @@ fn convert_apple_bgra_to_i420_rust(
         return false;
     }
 
+    let coeffs = video_color::forward_row_coeffs(profile);
+    // Full-resolution chroma of the current row pair, averaged down below.
+    let mut chroma = vec![0u8; width * 4];
+    let (cb, cr) = chroma.split_at_mut(width * 2);
+    let (cb0, cb1) = cb.split_at_mut(width);
+    let (cr0, cr1) = cr.split_at_mut(width);
     for chroma_y in 0..chroma_height {
-        let src_y0 = chroma_y * 2;
-        for chroma_x in 0..chroma_width {
-            let src_x0 = chroma_x * 2;
-            let mut cb_sum = 0u16;
-            let mut cr_sum = 0u16;
-            let mut samples = 0u16;
-
-            for dy in 0..2 {
-                let y = src_y0 + dy;
-                if y >= height {
-                    continue;
-                }
-                let src_row = y * src_stride;
-                let dst_y_row = y * dst_stride_y;
-                for dx in 0..2 {
-                    let x = src_x0 + dx;
-                    if x >= width {
-                        continue;
-                    }
-                    let src_offset = src_row + (x * 4);
-                    let pixel = [
-                        src_bgra[src_offset],
-                        src_bgra[src_offset + 1],
-                        src_bgra[src_offset + 2],
-                        src_bgra[src_offset + 3],
-                    ];
-                    let ycbcr = video_color::rgb_to_ycbcr_8bit(
-                        video_color::apple_bgra_to_rgb8(pixel),
-                        profile,
-                    );
-                    dst_y[dst_y_row + x] = ycbcr.y;
-                    cb_sum += u16::from(ycbcr.cb);
-                    cr_sum += u16::from(ycbcr.cr);
-                    samples += 1;
-                }
-            }
-
-            let rounding = samples / 2;
-            dst_u[(chroma_y * dst_stride_u) + chroma_x] = ((cb_sum + rounding) / samples) as u8;
-            dst_v[(chroma_y * dst_stride_v) + chroma_x] = ((cr_sum + rounding) / samples) as u8;
+        let y0 = chroma_y * 2;
+        let y1 = y0 + 1;
+        color_rows::bgra_row_to_ycbcr(
+            &src_bgra[y0 * src_stride..][..width * 4],
+            &mut dst_y[y0 * dst_stride_y..][..width],
+            cb0,
+            cr0,
+            &coeffs,
+        );
+        let has_second_row = y1 < height;
+        if has_second_row {
+            color_rows::bgra_row_to_ycbcr(
+                &src_bgra[y1 * src_stride..][..width * 4],
+                &mut dst_y[y1 * dst_stride_y..][..width],
+                cb1,
+                cr1,
+                &coeffs,
+            );
         }
+        let (cb_row1, cr_row1) = if has_second_row {
+            (&*cb1, &*cr1)
+        } else {
+            (&*cb0, &*cr0)
+        };
+        color_rows::average_chroma_rows(
+            cb0,
+            cb_row1,
+            &mut dst_u[chroma_y * dst_stride_u..][..chroma_width],
+        );
+        color_rows::average_chroma_rows(
+            cr0,
+            cr_row1,
+            &mut dst_v[chroma_y * dst_stride_v..][..chroma_width],
+        );
     }
 
     true
