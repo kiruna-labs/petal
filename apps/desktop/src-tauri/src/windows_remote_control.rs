@@ -718,6 +718,31 @@ fn validate_window(hwnd: HWND, pid: u32, expected_pid: Option<i32>) -> Result<()
     Ok(())
 }
 
+/// Validate the window that cursor-preserving keys and text are addressed to:
+/// the shared top-level window itself, or a descendant of it.
+///
+/// A descendant may belong to another process. An app that embeds WebView2
+/// owns the frame while `msedgewebview2.exe` owns the child window that takes
+/// the keyboard, so comparing the child's PID with the frame's PID refuses
+/// every key. The window tree is maintained by the OS, so `IsChild` is the
+/// identity check for descendants; the PID check still applies to the shared
+/// window, and the integrity check applies to both.
+fn validate_keyboard_target(target: HWND, shared_window: HWND, pid: u32) -> Result<(), String> {
+    validate_window(shared_window, pid, Some(pid as i32))?;
+    if target.0 == shared_window.0 {
+        return Ok(());
+    }
+    if unsafe {
+        !IsChild(shared_window, target).as_bool() || !IsWindowVisible(target).as_bool()
+    } {
+        return Err("keyboard target is no longer inside the shared window".to_string());
+    }
+    if window_integrity_exceeds_petal(target)? {
+        return Err("keyboard target integrity level exceeds Petal".to_string());
+    }
+    Ok(())
+}
+
 fn replay_window(
     message: &RemoteControlMessage,
     frame: WindowFrame,
@@ -1254,9 +1279,10 @@ fn replay_window_key_cursor_preserving(
 ) -> Result<(), String> {
     let target = controller_focus_target(message.window_id, &message.controller_id, hwnd);
     // Legitimate safety gates: the target must still be the valid shared
-    // window for this share instance. These are not "guessable" outcomes --
-    // if they fail the target really is gone/changed, so we refuse.
-    validate_window(target, pid, Some(pid as i32))?;
+    // window for this share instance (or a window embedded in it). These are
+    // not "guessable" outcomes -- if they fail the target really is
+    // gone/changed, so we refuse.
+    validate_keyboard_target(target, hwnd, pid)?;
     ensure_current_target(message, RemoteControlTargetKind::Window, Some(pid as i32))?;
     if target_is_foreground(target) {
         // Target is focused: real global injection is reliable and does not
@@ -1330,7 +1356,7 @@ fn replay_window_text_cursor_preserving(
     pid: u32,
 ) -> Result<(), String> {
     let target = controller_focus_target(message.window_id, &message.controller_id, hwnd);
-    validate_window(target, pid, Some(pid as i32))?;
+    validate_keyboard_target(target, hwnd, pid)?;
     ensure_current_target(message, RemoteControlTargetKind::Window, Some(pid as i32))?;
     let text = message.text.as_deref().unwrap_or("");
     if target_is_foreground(target) {
@@ -1506,7 +1532,33 @@ fn ensure_uia_pid(element: &IUIAutomationElement, pid: u32) -> Result<(), String
         .ok_or_else(|| "UIA element does not belong to the shared target".to_string())
 }
 
+/// Deepest browser accessibility trees are well below this; the bound only
+/// keeps a misbehaving provider from holding the input lane.
+const MAX_UIA_ANCESTORS: usize = 256;
+
+/// The native window hosting a UIA element. Elements inside a web page have no
+/// window handle of their own, so walk up to the nearest ancestor that has one.
+fn uia_host_window(
+    uia: &IUIAutomation,
+    element: &IUIAutomationElement,
+) -> Result<HWND, String> {
+    let walker = unsafe { uia.RawViewWalker() }
+        .map_err(|error| format!("UIA tree walker unavailable: {error}"))?;
+    let mut current = element.clone();
+    for _ in 0..MAX_UIA_ANCESTORS {
+        let hwnd = unsafe { current.CurrentNativeWindowHandle() }
+            .map_err(|error| format!("UIA native window lookup failed: {error}"))?;
+        if !hwnd.0.is_null() {
+            return Ok(hwnd);
+        }
+        current = unsafe { walker.GetParentElement(&current) }
+            .map_err(|_| "UIA element has no native host window".to_string())?;
+    }
+    Err("UIA element has no native host window".to_string())
+}
+
 fn ensure_uia_target(
+    uia: &IUIAutomation,
     element: &IUIAutomationElement,
     target_hwnd: HWND,
     target_pid: u32,
@@ -1516,12 +1568,12 @@ fn ensure_uia_target(
     if element_pid == target_pid as i32 {
         return Ok(());
     }
-    let element_hwnd = unsafe { element.CurrentNativeWindowHandle() }
-        .map_err(|error| format!("UIA native window lookup failed: {error}"))?;
-    let same_root = !element_hwnd.0.is_null()
-        && unsafe {
-            GetAncestor(element_hwnd, GA_ROOTOWNER) == GetAncestor(target_hwnd, GA_ROOTOWNER)
-        };
+    // Another process: accept it only when it is hosted inside the shared
+    // window (embedded WebView2 content, for example).
+    let element_hwnd = uia_host_window(uia, element)?;
+    let same_root = unsafe {
+        GetAncestor(element_hwnd, GA_ROOTOWNER) == GetAncestor(target_hwnd, GA_ROOTOWNER)
+    };
     if !same_root {
         return Err("UIA element does not belong to the shared target".to_string());
     }
@@ -1544,7 +1596,7 @@ fn reject_secure_field(target_hwnd: HWND, pid: u32) -> Result<(), String> {
     let uia_decision = with_uia(|uia| {
         let element = unsafe { uia.GetFocusedElement() }
             .map_err(|error| format!("UIA focused element unavailable: {error}"))?;
-        ensure_uia_target(&element, target_hwnd, pid)?;
+        ensure_uia_target(uia, &element, target_hwnd, pid)?;
         let control_type = unsafe { element.CurrentControlType() }
             .map_err(|error| format!("UIA focused control type unavailable: {error}"))?;
         if control_type != UIA_EditControlTypeId && control_type != UIA_DocumentControlTypeId {
@@ -3157,6 +3209,148 @@ mod tests {
         assert!(!code_is_same_modifier("KeyA", "ShiftLeft"));
         assert!(!code_is_same_modifier("Digit5", "ShiftLeft"));
         assert!(!code_is_same_modifier("KeyA", "ControlLeft"));
+    }
+
+    const EMBED_PARENT_ENV: &str = "PETAL_TEST_EMBED_PARENT_HWND";
+    const EMBED_MARKER: &str = "petal-embedded-hwnd=";
+
+    fn create_static_window(parent: Option<HWND>) -> HWND {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY, WS_POPUP, WS_VISIBLE,
+        };
+        let (ex_style, style) = if parent.is_some() {
+            (WS_EX_NOPARENTNOTIFY, WS_CHILD | WS_VISIBLE)
+        } else {
+            (WS_EX_NOACTIVATE, WS_POPUP | WS_VISIBLE)
+        };
+        unsafe {
+            CreateWindowExW(
+                ex_style,
+                w!("STATIC"),
+                w!("petal test window"),
+                style,
+                0,
+                0,
+                40,
+                40,
+                parent,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("create test window")
+    }
+
+    fn pump_messages() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
+        };
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
+    }
+
+    /// Not a test of its own: the child-process half of
+    /// `keyboard_target_may_be_a_child_window_of_another_process`. A no-op
+    /// unless that test launched it.
+    #[test]
+    fn embedded_child_window_helper() {
+        use std::io::{Read, Write};
+        let Ok(parent) = std::env::var(EMBED_PARENT_ENV) else {
+            return;
+        };
+        let parent = HWND(parent.parse::<isize>().expect("parent handle") as *mut _);
+        let child = create_static_window(Some(parent));
+        println!("{EMBED_MARKER}{}", child.0 as isize);
+        std::io::stdout().flush().expect("flush handle");
+        // The parent closes stdin once it has finished checking.
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    #[test]
+    fn keyboard_target_may_be_a_child_window_of_another_process() {
+        // The WebView2 shape: this process owns the shared top-level window,
+        // another process owns the child window the keys go to.
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+
+        let own_pid = std::process::id();
+        let shared = create_static_window(None);
+        let unrelated = create_static_window(None);
+
+        let mut helper = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .arg(
+                std::thread::current()
+                    .name()
+                    .expect("test name")
+                    .replace(
+                        "keyboard_target_may_be_a_child_window_of_another_process",
+                        "embedded_child_window_helper",
+                    ),
+            )
+            .env(EMBED_PARENT_ENV, (shared.0 as isize).to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn helper process");
+        let stdout = helper.stdout.take().expect("helper stdout");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some((_, handle)) = line.split_once(EMBED_MARKER) {
+                    let _ = sender.send(handle.trim().parse::<isize>());
+                }
+            }
+        });
+        // Keep this thread's queue moving: creating a child window under a
+        // parent owned by another thread can send messages to that parent.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut child = None;
+        while child.is_none() && Instant::now() < deadline {
+            pump_messages();
+            child = receiver.recv_timeout(Duration::from_millis(20)).ok();
+        }
+        let outcome = child.map(|handle| {
+            let embedded = HWND(handle.expect("child handle") as *mut _);
+            let mut embedded_pid = 0;
+            unsafe { GetWindowThreadProcessId(embedded, Some(&mut embedded_pid)) };
+            (
+                embedded_pid,
+                validate_keyboard_target(shared, shared, own_pid),
+                validate_keyboard_target(embedded, shared, own_pid),
+                validate_keyboard_target(embedded, unrelated, own_pid),
+                validate_keyboard_target(unrelated, shared, own_pid),
+                validate_keyboard_target(embedded, shared, own_pid.wrapping_add(1)),
+            )
+        });
+        drop(helper.stdin.take());
+        // The helper tears its child window down on exit, which may again need
+        // this thread to pump.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while matches!(helper.try_wait(), Ok(None)) && Instant::now() < deadline {
+            pump_messages();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = helper.kill();
+        let _ = helper.wait();
+        unsafe {
+            let _ = DestroyWindow(shared);
+            let _ = DestroyWindow(unrelated);
+        }
+
+        let (embedded_pid, itself, embedded, other_parent, foreign, wrong_pid) =
+            outcome.expect("helper reported its window");
+        assert_ne!(embedded_pid, own_pid, "the child must belong to another process");
+        assert!(itself.is_ok(), "{itself:?}");
+        assert!(embedded.is_ok(), "{embedded:?}");
+        assert!(other_parent.is_err(), "a child of a different window is refused");
+        assert!(foreign.is_err(), "an unrelated window is refused");
+        assert!(wrong_pid.is_err(), "the shared window still has to match its PID");
     }
 
     #[test]

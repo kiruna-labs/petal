@@ -950,6 +950,7 @@ mod tests {
             ("window_change_watcher.rs", 2), // HWND_MESSAGE pump + 1 test fixture
             ("region_lock.rs", 1),           // test fixture
             ("session_stub.rs", 1),          // test fixture (#580)
+            ("windows_remote_control.rs", 1), // test fixture
         ];
         // Plain `.build()` calls in files that build windows: each listed one
         // builds something else. A builder kept aside and built plainly
